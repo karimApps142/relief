@@ -27,6 +27,9 @@ What happens at runtime around a feature: the job flow, GPU memory, progress, li
 ### `_model_label` (only server edit a feature needs)
 Branches by `feat.id`: `text2speech` (stale Chatterbox/Parler names), `upscale` (model_name), `clarity` (checkpoint), Qwen-Edit family; **comfy fallback "Krea-2-Turbo <quant>"** (wrong for relight, portrait, image3d); local fallback `_DEPTH_LABEL[depth_model]` (empty for cutout, face_restore, mesh_relief). `engine` picks the label; `needs_comfy` picks the VRAM path: keep them consistent.
 
+### Warning the user about a result
+Set `params["_notice"] = "…"` in `run()`; `_build_meta` pops it into `meta.notice` and the UI shows it as a warning banner on the result (e.g. Vectorize stopped early but kept what it drew).
+
 ### Recording the real seed
 `coerced` is the same dict `_build_meta` reads after `run()`. Write the resolved seed back: `params["seed"] = seed`. No feature does this yet, so random runs record `0`.
 
@@ -75,7 +78,7 @@ On the Mac: `relief`, `depthmap`, `mesh_relief`, `cutout` (no-op mask) run. `fac
 ## 4. Progress (`relief_progress.py`)
 
 ```python
-start(phases, tiles_total=0)   # begin; percent = 80*done/total in phase 0 when tiles_total>0
+start(phases, tiles_total=0, open_ended=False)   # percent = 80*done/total in phase 0; open_ended → UI shows the count, no %/ETA
 set_tiles(total); tick_tile(n=1)
 phase(idx)                     # percent = 80 + 20*idx/len(phases)
 stop()                         # 100%, active=False — always in finally

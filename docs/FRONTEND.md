@@ -63,7 +63,8 @@ To add a new control type: extend the `control` union in `api.ts` `ParamSpec`, a
 - **Layout**: 2 columns for `relief`, `depthmap`, `relief_ai`; else 1 column (max 520 px).
 - **Compare**: ids `upscale, clarity, img2img, image_edit, room_mockup, apply_texture` with the upload still in memory → before/after slider on the first image artifact, **all other artifacts hidden**. Fullscreen overlay closes on Esc.
 - **Running view**: comfy shows Time left / Node / Elapsed; local shows Phase / Tiles / Elapsed and a phase stepper. `p.preview` card shows `p.preview_label` (falls back to relief_ai's caption); the `<img>` reloads whenever the URL changes, so a live preview just publishes new URLs.
-- **Meta rows**: Duration, Dimensions, File size, Seed, Model. `meta.params` is not shown.
+- **Meta rows**: Duration, Dimensions, File size, Seed, Model. `meta.params` is not shown. `meta.notice` (from `params["_notice"]`) shows as a warning banner.
+- **Open-ended progress** (`p.open_ended`, e.g. Vectorize's token budget): shows the token count and "runs until the design is finished" instead of % and ETA.
 - **History**: clicking a job only re-applies its params to the feature (no reopening of old artifacts).
 
 ## 5. Every place a feature id is hardcoded

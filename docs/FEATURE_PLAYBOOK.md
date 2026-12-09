@@ -202,6 +202,7 @@ class MyComfyFeature(Feature):
 - Intermediate files (resized inputs) are saved into `out_dir` too. That's fine; they're downloadable but not listed unless returned.
 
 ### 4.4 Errors
+- Partial success beats failure: if you can still return something useful, return it and set `params["_notice"]` to explain what is missing (see `image_to_svg.py`).
 - Raise `RuntimeError` with one actionable sentence naming the tab/button to use ("open the Relief tab and click Download models"). The UI shows `"<Type>: <msg> · File …"`.
 - ComfyUI errors arrive as `ComfyUIError` (subclass of `RuntimeError`).
 - Optional sub-steps: `try/except` and `print("[my_feature] … skipped")`, don't fail the job.

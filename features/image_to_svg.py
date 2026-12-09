@@ -131,7 +131,7 @@ class ImageToSVGFeature(Feature):
     engine = "local"
     needs_comfy = False
     icon = "vector"
-    est_runtime = "~20 s – 2 min"
+    est_runtime = "~20 s – 35 min (detail-dependent)"
     vram = "~13.6 GB peak (GPU must be free)"
     output_kinds = ["SVG (CNC-ready)", "SVG (model original)"]
     guide = [
@@ -144,10 +144,16 @@ class ImageToSVGFeature(Feature):
                              "model's SVG as generated."},
         {"h": "Size", "b": "The SVG is written in millimetres at the width you set, cropped to "
                            "the image's own aspect, so it imports to scale in CAM software."},
-        {"h": "Speed", "b": "About 25 tokens/s after a ~12 s start. A simple logo takes ~10 s, "
-                            "a detailed drawing ~1 min; the drawing appears live while it "
-                            "generates. Max tokens caps very long outputs. "
+        {"h": "Speed", "b": "About 25 tokens/s after a ~12 s start; the drawing appears live. "
+                            "Simple logo ~10 s · detailed drawing (1–5k tokens) 1–4 min · very "
+                            "dense design (10k) ~8–10 min · model maximum (~31k) roughly 25–35 min. "
                             "Cancel does not stop a run that has started."},
+        {"h": "Complete designs", "b": "Length limit Full lets the model run to its own maximum "
+                                       "(~31,700 tokens). If it repeats itself or hits that "
+                                       "maximum, everything drawn so far is kept and a notice "
+                                       "explains what happened. Inputs are scaled to 2048 px, so "
+                                       "detail finer than that is lost: crop dense designs into "
+                                       "parts."},
         {"h": "Text", "b": "Lettering may come out as <text> elements that need the font, or "
                            "as paths. Check before cutting."},
     ]
@@ -163,9 +169,17 @@ class ImageToSVGFeature(Feature):
                   help="Drop the full-canvas background box the model paints."),
         ParamSpec("stroke_mm", "number", 0.3, "Outline width", 0.05, 3, 0.05, suffix=" mm",
                   group="advanced", depends_on={"param": "style", "value": "outline"}),
-        ParamSpec("max_tokens", "number", 8000, "Max tokens", 1000, 30000, 500,
+        ParamSpec("length_limit", "select", "full", "Length limit", group="advanced",
+                  choices=[{"value": "full", "label": "Full (model max ≈31,700 tokens)"},
+                           {"value": "16000", "label": "16,000 tokens (~12 min)"},
+                           {"value": "8000", "label": "8,000 tokens (~6 min)"},
+                           {"value": "4000", "label": "4,000 tokens (~3 min)"}],
+                  help="Full never stops a design early except at the model's own context limit. "
+                       "Simple logos finish in seconds either way; lower only to cap run time."),
+        ParamSpec("drop_faint", "bool", True, "Remove faint shading",
                   group="advanced",
-                  help="Caps generation length (~25 tokens/s). Raise for very detailed drawings."),
+                  help="Flat/Outline: drop glows and shadows under 35% opacity. Turn off if real "
+                       "parts of your design are semi-transparent. The original SVG is always kept."),
     ]
 
     def run(self, inputs, params, out_dir):
@@ -177,14 +191,16 @@ class ImageToSVGFeature(Feature):
         src = inputs["image"]
         with Image.open(src) as im:
             src_w, src_h = im.size
-        max_tokens = int(params.get("max_tokens") or 8000)
+        lim = str(params.get("length_limit") or "full")
+        max_tokens = 0 if lim == "full" else int(lim)        # 0 = model context maximum
 
         _free_gpu()
         raw_path = out_dir / "image2svg_raw.txt"
         partial_path = out_dir / "image2svg_partial.txt"
         live = _LivePreview(out_dir, src_w, src_h)
-        relief_progress.start(["Generate SVG", "Clean up"], tiles_total=max_tokens)
-        tail, done, proc = [], 0, None
+        relief_progress.start(["Generate SVG", "Clean up"], tiles_total=max_tokens or 31000,
+                              open_ended=True)
+        tail, done, proc, limit, looped = [], 0, None, max_tokens, False
         try:
             proc = subprocess.Popen(
                 [str(py), "-u", str(_worker_script()), "--image", str(src),
@@ -197,6 +213,11 @@ class ImageToSVGFeature(Feature):
                 if line.startswith("TOK "):
                     n = int(line.split()[1])
                     relief_progress.tick_tile(n - done); done = n
+                elif line.startswith("LIMIT "):
+                    limit = int(line.split()[1])
+                    relief_progress.set_tiles(limit)
+                elif line.startswith("LOOP "):
+                    looped = True
                 elif line.startswith("PARTIAL "):
                     live.update(partial_path, done)
                 elif line.startswith("DONE"):
@@ -213,15 +234,32 @@ class ImageToSVGFeature(Feature):
 
             relief_progress.phase(1)
             raw = raw_path.read_text("utf-8", "replace")
-            if "</svg>" not in raw:
-                raise RuntimeError(f"The model stopped before finishing the SVG ({done} tokens). "
-                                   "Raise Max tokens, or simplify the image.")
+            complete = "</svg>" in raw
+            notice = None
+            if looped:
+                notice = (f"The model started repeating the same shapes after {done:,} tokens, so "
+                          "generation was stopped there. Everything drawn before the repeat is "
+                          "kept and repeated copies were removed. Check the design is complete.")
+            elif not complete:
+                more = ("Set Length limit to Full and run again." if max_tokens else
+                        "That is the model's maximum, so this design is too dense for one pass: "
+                        "vectorize it in parts (crop the image) and combine them.")
+                notice = (f"The design used the whole length budget ({(limit or done):,} tokens) before "
+                          f"finishing. All complete shapes are kept; anything after that point "
+                          f"is missing. {more}")
+            if not complete:
+                raw = _svg.close_partial_svg(raw) or ""
+                if not raw:
+                    raise RuntimeError(f"The model produced no usable SVG ({done} tokens).")
+            if notice:
+                params["_notice"] = notice
             common = dict(src_w=src_w, src_h=src_h, width_mm=params["width_mm"],
                           stroke_mm=params["stroke_mm"],
                           drop_background=bool(params["remove_background"]))
             arts = {}
             main = out_dir / "image2svg.svg"
-            main.write_text(_svg.clean_svg(raw, style=params["style"], **common), "utf-8")
+            main.write_text(_svg.clean_svg(raw, style=params["style"],
+                                           drop_faint=bool(params["drop_faint"]), **common), "utf-8")
             arts["svg"] = str(main)
             if params["style"] != "original":
                 orig = out_dir / "image2svg_original.svg"

@@ -11,7 +11,9 @@ the whole CUDA context (weights 6.8 GB + ~6.8 GB transient peak) when it exits.
 Stdout protocol (one per line; everything else is free-form log):
     LOADED             model on the GPU
     TOK <n>            tokens generated so far (every ~32 tokens)
-    PARTIAL <n>        --partial file rewritten with the text so far (every ~48 tokens)
+    PARTIAL <n>        --partial file rewritten with the text so far (at most once a second)
+    LIMIT <n>          effective max new tokens (request capped to the model's context)
+    LOOP <n>           stopped early: the output started repeating itself
     DONE <n>           finished, <n> tokens; raw model text written to --out
 Exit codes: 0 ok · 2 environment/weights missing · 3 no CUDA · 1 other error.
 
@@ -20,6 +22,7 @@ Loading and preprocessing mirror upstream infer_hf.py (MIT, Copyright (c) 2026 B
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -30,11 +33,31 @@ def say(line):
     print(line, flush=True)
 
 
+def _is_looping(text, min_repeats=6):
+    """True if the tail is one block of 1–12 lines repeated >= min_repeats times in a row.
+    Greedy decoding (do_sample=False, repetition_penalty=1, as upstream) can fall into
+    emitting the same element forever; that would burn the whole budget (~30 min)."""
+    lines = [ln.strip() for ln in text.strip().splitlines() if ln.strip()]
+    if len(lines) < min_repeats:
+        return False
+    if len(lines) >= 2:
+        lines = lines[:-1]                       # last line may be half-written
+    for k in range(1, 13):
+        if len(lines) < k * min_repeats:
+            break
+        block = lines[-k:]
+        if all(ln.startswith("</") for ln in block) or sum(map(len, block)) < 20:
+            continue                             # nested closing tags / tiny lines are legit
+        if all(lines[-(i + 1) * k: len(lines) - i * k] == block for i in range(min_repeats)):
+            return True
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--max-tokens", type=int, default=8000)
+    ap.add_argument("--max-tokens", type=int, default=0, help="0 = as many as the context allows")
     ap.add_argument("--partial", default="")
     a = ap.parse_args()
 
@@ -46,6 +69,7 @@ def main():
         from safetensors.torch import load_file
         from transformers import AutoModel, AutoTokenizer
         from transformers.generation.streamers import BaseStreamer
+        from transformers import StoppingCriteria, StoppingCriteriaList
     except ImportError as e:
         say(f"missing package: {e}")
         return 2
@@ -78,8 +102,10 @@ def main():
         """Counts generated tokens (first put() is the prompt and is skipped) and, with
         --partial, rewrites the decoded text so far for the live preview."""
         def __init__(self):
-            self.n, self.prompt_seen, self.last, self.last_dump = 0, False, 0, 0
+            self.n, self.prompt_seen, self.last, self.last_dump = 0, False, 0, 0.0
             self.ids = []
+            self.loop = False
+            self.last_loop_check = 0
 
         def put(self, value):
             if not self.prompt_seen:
@@ -91,9 +117,15 @@ def main():
             if self.n - self.last >= 32:
                 self.last = self.n
                 say(f"TOK {self.n}")
-            if partial is not None and self.n - self.last_dump >= 48:
-                self.last_dump = self.n
+            now = time.monotonic()
+            if partial is not None and now - self.last_dump >= 1.0:   # time-based: O(n) per second, not per token
+                self.last_dump = now
                 self.dump()
+            if self.n - self.last_loop_check >= 256:
+                self.last_loop_check = self.n
+                if _is_looping(tokenizer.decode(self.ids[-4096:], skip_special_tokens=True)):
+                    self.loop = True
+                    say(f"LOOP {self.n}")
 
         def dump(self):
             tmp = partial.with_suffix(".tmp")
@@ -110,10 +142,29 @@ def main():
     counter = Counter()
     original_generate = model.generate
 
+    class StopOnLoop(StoppingCriteria):
+        def __call__(self, input_ids, scores, **kw):
+            return torch.full((input_ids.shape[0],), counter.loop, dtype=torch.bool,
+                              device=input_ids.device)
+
+    cfg = model.config
+    ctx = (getattr(cfg, "max_position_embeddings", None)
+           or getattr(getattr(cfg, "language_config", None), "max_position_embeddings", None)
+           or 32768)
+    if isinstance(getattr(cfg, "language_config", None), dict):
+        ctx = cfg.language_config.get("max_position_embeddings", ctx)
+
     def generate(*args, **kwargs):
         kwargs.pop("temperature", None)
-        kwargs.update(max_new_tokens=a.max_tokens, no_repeat_ngram_size=0,
-                      do_sample=False, repetition_penalty=1, streamer=counter)
+        ids = kwargs.get("input_ids", args[0] if args else None)
+        prompt_len = int(ids.shape[-1]) if hasattr(ids, "shape") else 1100
+        room = max(256, int(ctx) - prompt_len - 8)          # the model cannot see past its context
+        limit = min(a.max_tokens, room) if a.max_tokens > 0 else room
+        say(f"LIMIT {limit}")
+        stops = kwargs.get("stopping_criteria") or StoppingCriteriaList()
+        stops = StoppingCriteriaList(list(stops) + [StopOnLoop()])
+        kwargs.update(max_new_tokens=limit, no_repeat_ngram_size=0, do_sample=False,
+                      repetition_penalty=1, streamer=counter, stopping_criteria=stops)
         return original_generate(*args, **kwargs)
 
     model.generate = generate
@@ -136,6 +187,8 @@ def main():
             raw = model.infer(tokenizer, prompt="<image> SVG:", image_file=str(prepared),
                               output_path=d, base_size=2048, image_size=2048,
                               crop_mode=False, eval_mode=True) or ""
+    if counter.loop and "</svg>" in raw[-64:]:
+        counter.loop = False                     # it closed the SVG anyway
     out.write_text(raw, encoding="utf-8")
     say(f"DONE {counter.n}")
     return 0

@@ -53,8 +53,9 @@ def shapes(svg):
 feat = REGISTRY["image2svg"]
 sch = feat.schema()
 assert sch["id"] == "image2svg" and sch["needs_image"] and sch["engine"] == "local"
-p = feat.coerce({"width_mm": 99999, "style": "bogus", "max_tokens": "12", "remove_background": "false"})
-assert p["width_mm"] == 3000 and p["style"] == "flat" and p["max_tokens"] == 1000
+p = feat.coerce({"width_mm": 99999, "style": "bogus", "length_limit": "12", "remove_background": "false"})
+assert p["width_mm"] == 3000 and p["style"] == "flat" and p["length_limit"] == "full"
+assert feat.coerce({})["drop_faint"] is True
 assert p["remove_background"] is False
 print("schema/coerce OK")
 
@@ -164,5 +165,45 @@ assert calls[-1] == (None, None)                                  # cleared at t
 assert set(arts) == {"svg", "svg_original"} and all(Path(v).exists() for v in arts.values())
 assert not list(outd.glob("image2svg_live_*")) and not (outd / "image2svg_partial.txt").exists()
 print("end-to-end with fake worker OK:", [l for _, l in live])
+
+# 9. duplicates removed (CAM would cut them twice); faint removal is optional
+dup = LOGO.replace('<g id="upward-arrow">', '<g id="upward-arrow"><path fill="#fbc11b" d="M512 229 781 720H605V640H420V720H244Z"/>')
+assert len(shapes(_svg.clean_svg(dup, 1024, 1024, style="original", drop_background=False))) == 3
+keep_faint = _svg.clean_svg(PORTRAIT, 900, 1600, style="flat", drop_background=False, drop_faint=False)
+assert len(shapes(keep_faint)) == 3, len(shapes(keep_faint))
+print("dedupe / drop_faint OK")
+
+# 10. run that hits the length budget, and run that loops: salvaged + notice, never an error
+def fake_run(body, label):
+    f = Path(f"out/image2svg/fake_{label}.py")
+    f.write_text(textwrap.dedent(f"""
+        import argparse
+        from pathlib import Path
+        ap = argparse.ArgumentParser()
+        for k in ("--image", "--out", "--max-tokens", "--partial"): ap.add_argument(k)
+        a = ap.parse_args()
+        print("LIMIT 4000", flush=True)
+        {body}
+        print("DONE 4000", flush=True)
+    """))
+    os.environ["SVG_PYTHON"], os.environ["SVG_WORKER"] = sys.executable, str(f)
+    try:
+        d = Path(f"out/image2svg/{label}"); d.mkdir(parents=True, exist_ok=True)
+        src = d / "src.png"; Image.new("RGB", (1024, 1024), "white").save(src)
+        pr = feat.coerce({"length_limit": "4000", "style": "original", "remove_background": False})
+        arts = feat.run({"image": str(src)}, pr, d)
+        return arts, pr.get("_notice")
+    finally:
+        del os.environ["SVG_PYTHON"], os.environ["SVG_WORKER"]
+
+cut_doc = LOGO[:LOGO.index('<g id="upward-arrow">') + 30]          # stops mid-element
+arts, note = fake_run(f"Path(a.out).write_text({json.dumps(cut_doc)}, encoding='utf-8')", "truncated")
+assert note and "whole length budget (4,000 tokens)" in note and "Full" in note, note
+assert len(shapes(Path(arts["svg"]).read_text())) == 2              # background + circle kept
+loop_doc = LOGO.replace("</svg>", "") + "\n".join(['<path fill="#000" d="M1 1L9 9Z"/>'] * 30)
+arts, note = fake_run(f"print('LOOP 3000', flush=True); Path(a.out).write_text({json.dumps(loop_doc)}, encoding='utf-8')", "loop")
+assert note and "repeating" in note, note
+assert len(shapes(Path(arts["svg"]).read_text())) == 4              # 3 real + 1 copy of the repeat
+print("truncated / loop salvage OK")
 
 print("OK: image2svg")

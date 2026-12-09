@@ -206,7 +206,7 @@ def _gradient_solid(grad, ids):
 
 # ---------------------------------------------------------------- styles
 
-def _flatten(root):
+def _flatten(root, drop_faint=True):
     ids = _ids(root)
     grads = {k: v for k, v in ids.items() if _local(v.tag) in ("linearGradient", "radialGradient")}
     parent = {c: p for p in root.iter() for c in p}
@@ -232,7 +232,7 @@ def _flatten(root):
                     _set(el, prop, "none")
         if _local(el.tag) in _SHAPES | {"g"}:
             eff = (_num(_get(el, "opacity") or 1) * _num(_get(el, "fill-opacity") or 1) * paint_op)
-            if eff < 0.35 and _local(el.tag) in _SHAPES:
+            if drop_faint and eff < 0.35 and _local(el.tag) in _SHAPES:
                 faint.append(el)
             else:
                 for p in ("opacity", "fill-opacity", "stroke-opacity"):
@@ -245,6 +245,22 @@ def _flatten(root):
         for c in list(p):
             if _local(c.tag) in ("linearGradient", "radialGradient", "filter"):
                 p.remove(c)
+
+
+def _dedupe(root):
+    """Remove exact duplicate shapes under the same parent (same tag, attributes, text).
+    They add nothing visually and make CAM cut the same line twice."""
+    for parent in root.iter():
+        seen = set()
+        for child in list(parent):
+            if _local(child.tag) not in _SHAPES:
+                continue
+            key = (child.tag, tuple(sorted(child.attrib.items())), (child.text or "").strip(),
+                   ET.tostring(child, encoding="unicode") if len(child) else "")
+            if key in seen:
+                parent.remove(child)
+            else:
+                seen.add(key)
 
 
 def _outline(root, stroke_units):
@@ -344,13 +360,14 @@ def _drop_background(root, box):
 # ---------------------------------------------------------------- entry point
 
 def clean_svg(text, src_w=0, src_h=0, style="flat", width_mm=200.0, stroke_mm=0.3,
-              drop_background=True):
+              drop_background=True, drop_faint=True):
     if style not in STYLES:
         raise ValueError(f"style must be one of {STYLES}")
     root = parse_svg(text)
     box = _content_box(_view_box(root), src_w, src_h)
+    _dedupe(root)
     if style in ("flat", "outline"):
-        _flatten(root)
+        _flatten(root, drop_faint=drop_faint)
     if drop_background:
         _drop_background(root, box)
     bx, by, bw, bh = box

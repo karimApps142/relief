@@ -10,7 +10,7 @@ import time
 import threading
 
 _lock = threading.Lock()
-_state = {"active": False, "feature": "relief", "phases": [], "phase_idx": 0,
+_state = {"active": False, "feature": "relief", "phases": [], "phase_idx": 0, "open_ended": False,
           "tiles_total": 0, "tiles_done": 0, "node": "", "started": 0.0}
 _preview_label = None  # optional caption for the preview card (None → UI default)
 _preview = None       # artifact URL of a mid-run intermediate image (e.g. the depth map the
@@ -36,9 +36,11 @@ def get():
     return s
 
 
-def start(phases, tiles_total=0):
+def start(phases, tiles_total=0, open_ended=False):
+    """open_ended: tiles_total is only an upper bound (e.g. a token budget), so the UI
+    should show the count instead of a percentage/ETA."""
     with _lock:
-        _state.update(active=True, phases=list(phases), phase_idx=0,
+        _state.update(active=True, phases=list(phases), phase_idx=0, open_ended=bool(open_ended),
                       tiles_total=int(tiles_total), tiles_done=0,
                       started=time.monotonic(), node=phases[0] if phases else "")
 

@@ -46,6 +46,7 @@ export type RunMeta = {
   model: string
   seed: number | null
   params: Record<string, any>
+  notice?: string | null   // feature warning about this result (e.g. Vectorize stopped early)
 }
 export type RunRecord = {
   job: string
@@ -72,6 +73,7 @@ export type Progress = {
   done?: number
   phases?: string[]
   phase_idx?: number
+  open_ended?: boolean   // tiles_total is only an upper bound: show the count, no %/ETA
   tiles_total?: number
   tiles_done?: number
   elapsed?: number

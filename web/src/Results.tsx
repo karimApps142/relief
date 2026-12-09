@@ -199,11 +199,16 @@ export default function Results({ s }: { s: Studio }) {
     const percent = p?.percent ?? (isComfy ? Math.round((((p?.value || 0) / (p?.max || 8)) * 100)) : 0)
     // ETA from real progress: time_left ≈ elapsed × (100−pct)/pct. Hold off until there's a
     // little signal (pct>3, >4 s) so the first estimate isn't wild.
-    const eta = percent > 3 && percent < 100 && s.elapsed > 4
+    // open-ended runs (e.g. Vectorize: tiles = tokens, total = budget) have no honest ETA
+    const openEnded = !isComfy && !!p?.open_ended
+    const eta = !openEnded && percent > 3 && percent < 100 && s.elapsed > 4
       ? Math.round((s.elapsed * (100 - percent)) / percent) : 0
     const phaseLabel = phases[idx] || p?.node || (s.runState === 'submitting' ? 'Submitting' : 'Preparing…')
     const tilesStat = (p?.tiles_total ?? 0) > 0 ? `${p?.tiles_done ?? 0} / ${p?.tiles_total}` : '—'
-    const stats = isComfy
+    const bigText = openEnded ? `${(p?.tiles_done ?? 0).toLocaleString()}` : `${percent}%`
+    const stats = openEnded
+      ? [{ k: 'Phase', v: phaseLabel }, { k: 'Tokens', v: `${(p?.tiles_done ?? 0).toLocaleString()} of ≤${(p?.tiles_total ?? 0).toLocaleString()}` }, { k: 'Elapsed', v: fmtDur(s.elapsed) }]
+      : isComfy
       ? [{ k: 'Time left', v: eta ? `~${fmtDur(eta)}` : 'estimating…' }, { k: 'Node', v: p?.node || '—' }, { k: 'Elapsed', v: fmtDur(s.elapsed) }]
       : [{ k: 'Phase', v: phaseLabel }, { k: 'Tiles', v: tilesStat }, { k: 'Elapsed', v: fmtDur(s.elapsed) }]
     return (
@@ -235,8 +240,8 @@ export default function Results({ s }: { s: Studio }) {
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-            <span style={{ font: '700 30px var(--hf-font-sans)', letterSpacing: '-.02em' }}>{percent}%</span>
-            <span style={{ font: '500 12px var(--hf-font-mono)', color: 'var(--hf-text-tertiary)' }}>{eta ? `~${fmtDur(eta)} left` : (isComfy ? 'working…' : phaseLabel)}</span>
+            <span style={{ font: '700 30px var(--hf-font-sans)', letterSpacing: '-.02em' }}>{bigText}{openEnded && <span style={{ font: '500 13px var(--hf-font-sans)', color: 'var(--hf-text-tertiary)' }}> tokens</span>}</span>
+            <span style={{ font: '500 12px var(--hf-font-mono)', color: 'var(--hf-text-tertiary)' }}>{eta ? `~${fmtDur(eta)} left` : (openEnded ? 'runs until the design is finished' : isComfy ? 'working…' : phaseLabel)}</span>
           </div>
           <div style={{ position: 'relative', height: 8, borderRadius: 99, background: 'var(--hf-fill-strong)', overflow: 'hidden' }}>
             <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 99, width: `${percent}%`, background: 'var(--hf-white)', transition: 'width .2s linear' }} />
@@ -317,6 +322,13 @@ export default function Results({ s }: { s: Studio }) {
           ? <BeforeAfter before={s.preview} after={compareArt[1]} onExpand={() => setZoom(true)} />
           : arts.map(([name, url]) => <ArtifactCard key={name} name={name} url={url} />)}
       </div>
+
+      {meta.notice && (
+        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '12px 14px', borderRadius: 12, border: '1px solid var(--hf-warning)', background: 'var(--hf-warning-dim)', color: 'var(--hf-text-primary)', font: '500 13px/1.5 var(--hf-font-sans)' }}>
+          <span style={{ color: 'var(--hf-warning)', flex: 'none', marginTop: 1 }}><Icon name="warning" size={16} sw={2.2} /></span>
+          <span>{meta.notice}</span>
+        </div>
+      )}
 
       {zoom && compareArt && s.preview && (
         <FullscreenCompare before={s.preview} after={compareArt[1]} onClose={() => setZoom(false)} />

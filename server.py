@@ -292,7 +292,9 @@ def _build_meta(feat, coerced, artifacts, duration):
         except Exception:
             pass
     total = sum(os.path.getsize(v) for v in artifacts.values() if os.path.exists(v))
+    notice = coerced.pop("_notice", None)          # a feature's warning about this result
     return {
+        "notice": notice,
         "duration_s": round(duration, 1),
         "dimensions": dims,
         "file_size": _human_size(total) if total else "",
