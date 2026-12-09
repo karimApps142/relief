@@ -1,0 +1,48 @@
+# Known issues and traps
+
+Verified in code on 2026-12-09. Ordered by how likely they are to bite someone adding a feature. Remove an entry when you fix it.
+
+## Runtime / GPU
+1. **No GPU arbitration.** The chat LLM is never stopped by feature runs; `models_tts.unload_tts()` has no callers; local features never free ComfyUI. Any of these can OOM a 12 GB card.
+2. **No request lock.** Concurrent runs share VRAM, `relief_progress`, ComfyUI progress and `pipeline._RAW_CACHE`.
+3. **Permanent CUDA context** (~0.5–1 GB) after the first in-process torch op. Use a subprocess for torch stages before heavy ComfyUI graphs.
+4. `comfy_manager.ensure_running()` swallows start failures and can return while ComfyUI is still warming; the first `/prompt` may fail.
+5. `set_resident` is telemetry only and goes stale (never reset after a job).
+
+## Server / job flow
+6. Artifacts must be flat in `out_dir`; URLs use the basename only.
+7. `feat.coerce` runs outside the try block: bad params → plain-text 500 + orphan job folder.
+8. `_model_label` is wrong for `relight`, `portrait`, `image3d` (shows Krea) and empty for local features without `depth_model`. TTS labels are stale (shows Chatterbox/Parler; code uses Qwen3-TTS/MMS).
+9. Random seeds are recorded as `0` in `job.json` (no feature writes the resolved seed back).
+10. `file_size` double-counts duplicate artifact paths (`image3d` `model_glb` == `preview3d`).
+11. `get_artifact` has no path containment check; CORS is `*`.
+12. `RELIEF_BACKEND=lite` does not force lite for features that pass `"auto"` (all `/api` features).
+
+## Tests
+13. `test_features.py` fails: asserts `len(params) >= 8` (relief has 6) and reads `make_solid` (no longer a relief param).
+
+## Frontend
+14. Switching features mid-run doesn't bump `runId`: the old result shows under the newly selected feature. The rail isn't disabled while running.
+15. Cancel only interrupts ComfyUI; local jobs keep running server-side and the GPU stays busy.
+16. Leaving Chat mid-stream loses the rest of the reply (no abort on unmount; server keeps generating).
+17. A comfy feature without a `comfyReady` branch is gated on the full Krea core (~11.7 GB).
+18. `Results.tsx` preview caption is hardcoded to relief_ai text.
+19. Compare mode hides every non-compare artifact.
+20. History can only re-run params; it can't reopen old artifacts.
+21. Every `stepper` control gets a seed "Randomize" button.
+22. `Controls.tsx` comment says `s.values` holds only touched params; defaults are seeded at boot.
+23. `<model-viewer>` (unpinned unpkg) and Geist fonts need network.
+24. `LiteBanner` hardcodes "2.3 GB".
+
+## Feature-specific
+25. text2img/img2img offer quants Q3/Q5/Q6 but only `krea2_turbo-Q4_K_M.gguf` is downloaded.
+26. `image3d`: `mode == "on"` raise is unreachable; forced Textured still runs shape gen when the rasterizer is missing. Rasterizer wheel is Windows cp311 only.
+27. `apply_texture` imports `_UNET/_CLIP/_VAE/_LIGHTNING` from `image_edit`; so do `room_mockup` and `relief_ai`. Changing them changes all four.
+28. `apply_texture` `high` quality hides `steps` in the UI; server then uses 20.
+29. `text2speech`: any MMS language that isn't Hindi becomes Urdu (`"hi" if Hindi else "ur"`).
+30. `models.DEFAULT_BG_MODEL="lucida"` is unused; default is BiRefNet.
+31. `llm_manager.status()` moves files (`_migrate_legacy_models`) as a GET side effect. `_ensure_repo` runs `git reset --hard` on a non-empty llama.cpp dir.
+32. Sapiens, DA3, StableNormal, face-parsing, GFPGAN download on first use and are invisible to model status.
+
+## Dead code (safe to ignore, don't copy)
+`relief_core`: `compose_relief`, `compose_relief_perpart`, `hair_anisotropic`, `normalize_local`, `_clahe_tiles`, `compose_onto_base`, `depth_to_heightmap`, `guided_refine_depth`, `clean_generated_mesh`. `_lora.model_ref_with_lora`, `_LORA_NODE`. `comfy_manager.krea2_edit_ready`. `ReliefParams` legacy fields `tiling, refine, depth_smooth, depth_compress, normals, facial_detail`.
