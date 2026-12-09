@@ -62,7 +62,7 @@ To add a new control type: extend the `control` union in `api.ts` `ParamSpec`, a
 - **Label by key (`ARTLABEL`)**: heightmap, preview3d, stl, image, depth_16bit, depth_preview, normal, relief_heat, depth_heat, heat3d, audio, depth_map, relief_16bit, svg, svg_original. Other keys show raw.
 - **Layout**: 2 columns for `relief`, `depthmap`, `relief_ai`; else 1 column (max 520 px).
 - **Compare**: ids `upscale, clarity, img2img, image_edit, room_mockup, apply_texture` with the upload still in memory → before/after slider on the first image artifact, **all other artifacts hidden**. Fullscreen overlay closes on Esc.
-- **Running view**: comfy shows Time left / Node / Elapsed; local shows Phase / Tiles / Elapsed and a phase stepper. `p.preview` card has a **hardcoded relief_ai caption**.
+- **Running view**: comfy shows Time left / Node / Elapsed; local shows Phase / Tiles / Elapsed and a phase stepper. `p.preview` card shows `p.preview_label` (falls back to relief_ai's caption); the `<img>` reloads whenever the URL changes, so a live preview just publishes new URLs.
 - **Meta rows**: Duration, Dimensions, File size, Seed, Model. `meta.params` is not shown.
 - **History**: clicking a job only re-applies its params to the feature (no reopening of old artifacts).
 
@@ -76,7 +76,7 @@ To add a new control type: extend the `control` union in `api.ts` `ParamSpec`, a
 | `panels.tsx` `SystemPanel` model list | models + hunyuan3d + clarity only | Status display | Optional |
 | `Results.tsx` `compareArt` | upscale, clarity, img2img, image_edit, room_mockup, apply_texture | Before/after | For image → image features |
 | `Results.tsx` grid | relief, depthmap, relief_ai | 2-column | Optional |
-| `Results.tsx` preview caption | relief_ai text | Mid-run preview | If your feature calls `set_preview` (make it generic) |
+| `Results.tsx` preview caption | relief_ai text (default) | Mid-run preview | No: pass `label` to `set_preview` |
 | `Results.tsx` `ARTLABEL` | artifact keys | Labels | Optional |
 | `App.tsx` rail dot, `panels.tsx` `LiteBanner`, `Controls.tsx` `liteRelief`, "Final STL size" | relief | Lite-mode hints | No |
 | `Controls.tsx` `CLARITY_PRESETS`, `clarityRuns`, `clarityEstimateSec`, `calibrateClarity` | clarity | Presets, time estimate (mirrors `features/clarity._estimate_runs`) | No |

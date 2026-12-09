@@ -369,3 +369,50 @@ def element_count(text):
         return sum(1 for el in parse_svg(text).iter() if _local(el.tag) in _SHAPES)
     except Exception:
         return 0
+
+
+# ---------------------------------------------------------------- live preview
+
+_TAG = re.compile(r"<!--.*?-->|<\?.*?\?>|<(/?)([A-Za-z][\w:.-]*)\b[^<>]*?(/?)>", re.S)
+
+
+def close_partial_svg(text):
+    """Turn a half-generated SVG into a well-formed one: cut after the last complete tag
+    and close every element still open. Returns None until an <svg> tag is complete."""
+    i = (text or "").find("<svg")
+    if i < 0:
+        return None
+    s = text[i:]
+    stack, cut = [], 0
+    for m in _TAG.finditer(s):
+        if m.group(2) is None:                     # comment / processing instruction
+            cut = m.end()
+            continue
+        closing, name, selfclose = m.group(1), m.group(2), m.group(3)
+        if not stack and (closing or name != "svg"):
+            return None                            # must start with <svg …>
+        if closing:
+            if not stack or stack[-1] != name:
+                break                              # malformed: keep what we have
+            stack.pop()
+        elif not selfclose:
+            stack.append(name)
+        cut = m.end()
+        if not stack:                              # </svg> reached
+            break
+    if cut == 0:
+        return None
+    return s[:cut] + "".join(f"</{n}>" for n in reversed(stack))
+
+
+def preview_svg(partial_text, src_w=0, src_h=0):
+    """(sanitized SVG, shape count) for the live preview, or (None, 0) if nothing to show."""
+    closed = close_partial_svg(partial_text)
+    if not closed:
+        return None, 0
+    try:
+        out = clean_svg(closed, src_w, src_h, style="original", width_mm=200.0,
+                        drop_background=False)
+    except Exception:
+        return None, 0
+    return out, element_count(out)

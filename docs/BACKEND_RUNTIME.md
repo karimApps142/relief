@@ -79,12 +79,12 @@ start(phases, tiles_total=0)   # begin; percent = 80*done/total in phase 0 when 
 set_tiles(total); tick_tile(n=1)
 phase(idx)                     # percent = 80 + 20*idx/len(phases)
 stop()                         # 100%, active=False — always in finally
-set_preview(url)               # url of an ALREADY-WRITTEN /api/jobs/<job>/<file>
+set_preview(url, label=None)   # url of an ALREADY-WRITTEN /api/jobs/<job>/<file>; label = card caption
 get(); preview_url()
 ```
 - `start()` with `tiles_total=0` shows 80% immediately. `_state["feature"]` is always `"relief"`.
 - `out_dir.name` is the job id: `set_preview(f"/api/jobs/{Path(out_dir).name}/{file}")`.
-- The UI preview card caption is hardcoded to relief_ai's text (see FRONTEND.md).
+- The preview card caption is `label` (falls back to relief_ai's text). For a live-updating preview, alternate two files and add `?v=<n>` to bust the cache (see `image_to_svg._LivePreview`).
 - `GET /api/progress`: ComfyUI progress if active (`engine: "comfy"`), else local (`engine: "local"`), else inactive; `preview` always attached. In a local→comfy handoff call `relief_progress.stop()` before `client.generate` (as `relief_ai` does).
 - `pipeline.generate_relief` calls `start`/`stop` itself.
 

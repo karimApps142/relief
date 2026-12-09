@@ -14,6 +14,7 @@ is refused.
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from PIL import Image
@@ -33,6 +34,10 @@ def _python():
         return Path(p)
     win = _ENV / ".venv" / "Scripts" / "python.exe"
     return win if os.name == "nt" else _ENV / ".venv" / "bin" / "python"
+
+
+def _worker_script():
+    return Path(os.environ.get("SVG_WORKER") or (_REPO / "svg_worker.py"))   # override: tests
 
 
 def _worker_env():
@@ -78,6 +83,44 @@ def _free_gpu():
                 pass
 
 
+class _LivePreview:
+    """Publishes the half-generated SVG as the run's mid-run preview, at most once a second.
+
+    Two files are alternated so the one being served is never the one being rewritten
+    (os.replace over an open file fails on Windows); ?v= busts the browser cache.
+    """
+    INTERVAL = 1.0                     # seconds between preview updates
+
+    def __init__(self, out_dir, src_w, src_h):
+        self.out_dir, self.src_w, self.src_h = Path(out_dir), src_w, src_h
+        self.k, self.last = 0, -1e9
+        self.names = ("image2svg_live_a.svg", "image2svg_live_b.svg")
+
+    def update(self, partial_path, tokens):
+        import relief_progress
+        now = time.monotonic()
+        if now - self.last < self.INTERVAL:
+            return
+        try:
+            svg, shapes = _svg.preview_svg(Path(partial_path).read_text("utf-8", "replace"),
+                                           self.src_w, self.src_h)
+            if not svg:
+                return
+            self.k += 1
+            name = self.names[self.k % 2]
+            (self.out_dir / name).write_text(svg, "utf-8")
+        except OSError:
+            return
+        self.last = now
+        relief_progress.set_preview(
+            f"/api/jobs/{self.out_dir.name}/{name}?v={self.k}",
+            f"Drawing live · {shapes} shape{'s' if shapes != 1 else ''} · {tokens} tokens")
+
+    def cleanup(self):
+        for n in self.names:
+            (self.out_dir / n).unlink(missing_ok=True)
+
+
 class ImageToSVGFeature(Feature):
     id = "image2svg"
     name = "Vectorize (SVG)"
@@ -102,7 +145,8 @@ class ImageToSVGFeature(Feature):
         {"h": "Size", "b": "The SVG is written in millimetres at the width you set, cropped to "
                            "the image's own aspect, so it imports to scale in CAM software."},
         {"h": "Speed", "b": "About 25 tokens/s after a ~12 s start. A simple logo takes ~10 s, "
-                            "a detailed drawing ~1 min. Max tokens caps very long outputs. "
+                            "a detailed drawing ~1 min; the drawing appears live while it "
+                            "generates. Max tokens caps very long outputs. "
                             "Cancel does not stop a run that has started."},
         {"h": "Text", "b": "Lettering may come out as <text> elements that need the font, or "
                            "as paths. Check before cutting."},
@@ -128,7 +172,7 @@ class ImageToSVGFeature(Feature):
         import relief_progress
         out_dir = Path(out_dir)
         py = _python()
-        if not py.exists() or not (_REPO / "svg_worker.py").exists():
+        if not py.exists() or not _worker_script().exists():
             raise RuntimeError(_SETUP_HINT)
         src = inputs["image"]
         with Image.open(src) as im:
@@ -137,12 +181,15 @@ class ImageToSVGFeature(Feature):
 
         _free_gpu()
         raw_path = out_dir / "image2svg_raw.txt"
+        partial_path = out_dir / "image2svg_partial.txt"
+        live = _LivePreview(out_dir, src_w, src_h)
         relief_progress.start(["Generate SVG", "Clean up"], tiles_total=max_tokens)
         tail, done, proc = [], 0, None
         try:
             proc = subprocess.Popen(
-                [str(py), "-u", str(_REPO / "svg_worker.py"), "--image", str(src),
-                 "--out", str(raw_path), "--max-tokens", str(max_tokens)],
+                [str(py), "-u", str(_worker_script()), "--image", str(src),
+                 "--out", str(raw_path), "--max-tokens", str(max_tokens),
+                 "--partial", str(partial_path)],
                 cwd=str(_REPO), env=_worker_env(), stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
             for line in proc.stdout:
@@ -150,6 +197,8 @@ class ImageToSVGFeature(Feature):
                 if line.startswith("TOK "):
                     n = int(line.split()[1])
                     relief_progress.tick_tile(n - done); done = n
+                elif line.startswith("PARTIAL "):
+                    live.update(partial_path, done)
                 elif line.startswith("DONE"):
                     pass
                 elif line and line != "LOADED":
@@ -182,4 +231,7 @@ class ImageToSVGFeature(Feature):
         finally:
             if proc is not None and proc.poll() is None:     # never leave the worker on the GPU
                 proc.kill()
+            relief_progress.set_preview(None)
+            live.cleanup()
+            partial_path.unlink(missing_ok=True)
             relief_progress.stop()

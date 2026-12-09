@@ -26,7 +26,7 @@ Verified in code on 2026-12-09. Ordered by how likely they are to bite someone a
 15. Cancel only interrupts ComfyUI; local jobs keep running server-side and the GPU stays busy.
 16. Leaving Chat mid-stream loses the rest of the reply (no abort on unmount; server keeps generating).
 17. A comfy feature without a `comfyReady` branch is gated on the full Krea core (~11.7 GB).
-18. `Results.tsx` preview caption is hardcoded to relief_ai text.
+18. `Results.tsx` preview caption defaults to relief_ai text; pass a label via `relief_progress.set_preview(url, label)` (Vectorize does).
 19. Compare mode hides every non-compare artifact.
 20. History can only re-run params; it can't reopen old artifacts.
 21. Every `stepper` control gets a seed "Randomize" button.

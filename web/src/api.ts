@@ -75,7 +75,8 @@ export type Progress = {
   tiles_total?: number
   tiles_done?: number
   elapsed?: number
-  preview?: string | null   // mid-run intermediate image (e.g. the 2.5D-Relief depth map)
+  preview?: string | null   // mid-run intermediate image (e.g. the 2.5D-Relief depth map, live SVG)
+  preview_label?: string | null   // caption for that preview (null → default relief_ai caption)
 }
 
 export type SystemInfo = {

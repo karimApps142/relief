@@ -209,14 +209,14 @@ def progress():
     the 2.5D-Relief depth map) rides ALL branches — including inactive, because there's a
     real gap between the local stage stopping and ComfyUI's first progress tick."""
     from features._comfy import get_progress
-    pv = relief_progress.preview_url()
+    pv = {"preview": relief_progress.preview_url(), "preview_label": relief_progress.preview_label()}
     cp = get_progress()
     if cp.get("active"):
-        return {"active": True, "engine": "comfy", **cp, "preview": pv}
+        return {"active": True, "engine": "comfy", **cp, **pv}
     rp = relief_progress.get()
     if rp.get("active"):
-        return {"active": True, "engine": "local", **rp, "preview": pv}
-    return {"active": False, "engine": None, "preview": pv}
+        return {"active": True, "engine": "local", **rp, **pv}
+    return {"active": False, "engine": None, **pv}
 
 
 @app.get("/api/system")

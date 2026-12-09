@@ -253,7 +253,7 @@ export default function Results({ s }: { s: Studio }) {
           ))}
         </div>
 
-        {/* mid-run intermediate (e.g. the 2.5D-Relief depth map) — real progress the user can see */}
+        {/* mid-run intermediate (2.5D-Relief depth map, Vectorize live SVG) — real progress the user can see */}
         {p?.preview && (
           <div style={{ border: '1px solid var(--hf-border)', borderRadius: 16, overflow: 'hidden', background: 'var(--hf-surface-1)', boxShadow: 'var(--hf-sheen-top)' }}>
             <div style={{ background: 'var(--hf-surface-inset)', maxHeight: 340, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -261,7 +261,7 @@ export default function Results({ s }: { s: Studio }) {
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderTop: '1px solid var(--hf-border-subtle)' }}>
               <span style={{ width: 7, height: 7, borderRadius: 99, background: 'var(--hf-live)', animation: 'rs-pulse 1.6s var(--hf-ease-out) infinite' }} />
-              <span style={{ font: '600 12px var(--hf-font-sans)', color: 'var(--hf-text-secondary)' }}>Depth map ready — generating the AI relief…</span>
+              <span style={{ font: '600 12px var(--hf-font-sans)', color: 'var(--hf-text-secondary)' }}>{p.preview_label || 'Depth map ready — generating the AI relief…'}</span>
             </div>
           </div>
         )}

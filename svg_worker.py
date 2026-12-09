@@ -6,17 +6,19 @@ never in the app venv (torch 2.5.1, shared with ComfyUI). features/image_to_svg.
 launches it with the cache env vars pointing inside svg/env/. A subprocess also frees
 the whole CUDA context (weights 6.8 GB + ~6.8 GB transient peak) when it exits.
 
-    python svg_worker.py --image IN --out RAW_TXT [--max-tokens N]
+    python svg_worker.py --image IN --out RAW_TXT [--max-tokens N] [--partial PARTIAL_TXT]
 
 Stdout protocol (one per line; everything else is free-form log):
     LOADED             model on the GPU
     TOK <n>            tokens generated so far (every ~32 tokens)
+    PARTIAL <n>        --partial file rewritten with the text so far (every ~48 tokens)
     DONE <n>           finished, <n> tokens; raw model text written to --out
 Exit codes: 0 ok · 2 environment/weights missing · 3 no CUDA · 1 other error.
 
 Loading and preprocessing mirror upstream infer_hf.py (MIT, Copyright (c) 2026 Baidu).
 """
 import argparse
+import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,6 +35,7 @@ def main():
     ap.add_argument("--image", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--max-tokens", type=int, default=8000)
+    ap.add_argument("--partial", default="")
     a = ap.parse_args()
 
     try:
@@ -69,19 +72,37 @@ def main():
     options.clear()
     say("LOADED")
 
+    partial = Path(a.partial) if a.partial else None
+
     class Counter(BaseStreamer):
-        """Counts generated tokens; the first put() is the prompt and is skipped."""
+        """Counts generated tokens (first put() is the prompt and is skipped) and, with
+        --partial, rewrites the decoded text so far for the live preview."""
         def __init__(self):
-            self.n, self.prompt_seen, self.last = 0, False, 0
+            self.n, self.prompt_seen, self.last, self.last_dump = 0, False, 0, 0
+            self.ids = []
 
         def put(self, value):
             if not self.prompt_seen:
                 self.prompt_seen = True
                 return
-            self.n += int(value.numel())
+            ids = value.reshape(-1).tolist()
+            self.ids.extend(ids)
+            self.n += len(ids)
             if self.n - self.last >= 32:
                 self.last = self.n
                 say(f"TOK {self.n}")
+            if partial is not None and self.n - self.last_dump >= 48:
+                self.last_dump = self.n
+                self.dump()
+
+        def dump(self):
+            tmp = partial.with_suffix(".tmp")
+            try:
+                tmp.write_text(tokenizer.decode(self.ids, skip_special_tokens=True), encoding="utf-8")
+                os.replace(tmp, partial)       # atomic; may fail on Windows while being read
+                say(f"PARTIAL {self.n}")
+            except OSError:
+                pass
 
         def end(self):
             pass

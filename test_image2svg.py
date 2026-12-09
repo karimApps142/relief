@@ -110,4 +110,59 @@ if not image_to_svg._python().exists():
         assert "setup_env.bat" in str(e), e
     print("missing-env error OK")
 
+# 7. live preview: every truncation point gives None or a valid, sanitized SVG; shapes grow
+for doc in (LOGO, PORTRAIT, EVIL):
+    prev = 0
+    for cut in range(len(doc) + 1):
+        svg, n = _svg.preview_svg(doc[:cut], 1024, 1024)
+        if svg is None:
+            continue
+        ET.fromstring(svg)
+        assert "script" not in svg.lower() and "onload" not in svg.lower()
+        if doc is not EVIL:
+            assert n >= prev, (cut, n, prev)
+            prev = n
+assert _svg.preview_svg(LOGO, 1024, 1024)[1] == 3
+assert _svg.preview_svg("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><g><path d='M0 0L1 1'/><pa", 9, 9)[1] == 1
+print("live preview repair OK")
+
+# 8. end to end with a fake worker (same stdout protocol, no GPU): live previews published,
+#    final artifacts written, live files cleaned up
+import sys, json, textwrap, relief_progress
+fake = Path("out/image2svg/fake_worker.py")
+fake.write_text(textwrap.dedent(f"""
+    import argparse, time
+    from pathlib import Path
+    ap = argparse.ArgumentParser()
+    for k in ("--image", "--out", "--max-tokens", "--partial"): ap.add_argument(k)
+    a = ap.parse_args()
+    doc = {json.dumps(LOGO)}
+    for i, cut in enumerate((120, 260, 420, len(doc)), 1):
+        Path(a.partial).write_text(doc[:cut], encoding="utf-8")
+        print(f"TOK {{i*40}}", flush=True); print(f"PARTIAL {{i*40}}", flush=True)
+        time.sleep(0.15)
+    Path(a.out).write_text("junk " + doc, encoding="utf-8")
+    print("DONE 160", flush=True)
+"""))
+calls = []
+orig_set = relief_progress.set_preview
+relief_progress.set_preview = lambda url, label=None: calls.append((url, label))
+os.environ["SVG_PYTHON"], os.environ["SVG_WORKER"] = sys.executable, str(fake)
+image_to_svg._LivePreview.INTERVAL = 0.0
+try:
+    outd = Path("out/image2svg/e2e"); outd.mkdir(parents=True, exist_ok=True)
+    src = outd / "src.png"; Image.new("RGB", (1024, 1024), "white").save(src)
+    arts = feat.run({"image": str(src)}, feat.coerce({}), outd)
+finally:
+    relief_progress.set_preview = orig_set
+    del os.environ["SVG_PYTHON"], os.environ["SVG_WORKER"]
+live = [c for c in calls if c[0]]
+assert len(live) >= 2, calls
+assert all("?v=" in u and "/api/jobs/e2e/image2svg_live_" in u for u, _ in live)
+assert live[-1][1].startswith("Drawing live · 3 shapes"), live[-1]
+assert calls[-1] == (None, None)                                  # cleared at the end
+assert set(arts) == {"svg", "svg_original"} and all(Path(v).exists() for v in arts.values())
+assert not list(outd.glob("image2svg_live_*")) and not (outd / "image2svg_partial.txt").exists()
+print("end-to-end with fake worker OK:", [l for _, l in live])
+
 print("OK: image2svg")
