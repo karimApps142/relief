@@ -58,8 +58,8 @@ To add a new control type: extend the `control` union in `api.ts` `ParamSpec`, a
 
 ## 4. How results render (`Results.tsx`)
 
-- **Viewer by file extension (`kindOf`)**: `.glb/.gltf` → `<model-viewer>`; png/jpg/jpeg/webp → `<img>`; wav/mp3/flac/ogg/m4a → `<audio>`; else → "download to open" card.
-- **Label by key (`ARTLABEL`)**: heightmap, preview3d, stl, image, depth_16bit, depth_preview, normal, relief_heat, depth_heat, heat3d, audio, depth_map, relief_16bit. Other keys show raw.
+- **Viewer by file extension (`kindOf`)**: `.glb/.gltf` → `<model-viewer>`; png/jpg/jpeg/webp/svg → `<img>` (SVG in `<img>` never runs scripts; `image2svg` also sanitizes); wav/mp3/flac/ogg/m4a → `<audio>`; else → "download to open" card.
+- **Label by key (`ARTLABEL`)**: heightmap, preview3d, stl, image, depth_16bit, depth_preview, normal, relief_heat, depth_heat, heat3d, audio, depth_map, relief_16bit, svg, svg_original. Other keys show raw.
 - **Layout**: 2 columns for `relief`, `depthmap`, `relief_ai`; else 1 column (max 520 px).
 - **Compare**: ids `upscale, clarity, img2img, image_edit, room_mockup, apply_texture` with the upload still in memory → before/after slider on the first image artifact, **all other artifacts hidden**. Fullscreen overlay closes on Esc.
 - **Running view**: comfy shows Time left / Node / Elapsed; local shows Phase / Tiles / Elapsed and a phase stepper. `p.preview` card has a **hardcoded relief_ai caption**.

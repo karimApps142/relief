@@ -44,5 +44,8 @@ Verified in code on 2026-12-09. Ordered by how likely they are to bite someone a
 31. `llm_manager.status()` moves files (`_migrate_legacy_models`) as a GET side effect. `_ensure_repo` runs `git reset --hard` on a non-empty llama.cpp dir.
 32. Sapiens, DA3, StableNormal, face-parsing, GFPGAN download on first use and are invisible to model status.
 
+33. `image2svg` peaks at 13.6 GB on the 12 GB card (weights 6.8 GB + fixed ~6.8 GB per image, likely the 2048² image encoder); the Windows driver spills ~1.6 GB to system RAM for ~2 s. It refuses to run while the chat LLM is loaded. Cancel doesn't stop its worker (#15).
+34. `image2svg` is for logos/line art; photos come out as gradient boxes (spike 2026-12-09). Lettering untested.
+
 ## Dead code (safe to ignore, don't copy)
 `relief_core`: `compose_relief`, `compose_relief_perpart`, `hair_anisotropic`, `normalize_local`, `_clahe_tiles`, `compose_onto_base`, `depth_to_heightmap`, `guided_refine_depth`, `clean_generated_mesh`. `_lora.model_ref_with_lora`, `_LORA_NODE`. `comfy_manager.krea2_edit_ready`. `ReliefParams` legacy fields `tiling, refine, depth_smooth, depth_compress, normals, facial_detail`.

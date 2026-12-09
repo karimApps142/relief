@@ -11,6 +11,7 @@ Companion docs: [BACKEND_RUNTIME.md](BACKEND_RUNTIME.md) (job flow, VRAM, progre
 | **Local GPU** (torch model in `models.py`) | in-process | §2 local template + §5 loader | `face_restore`, `cutout`, `depthmap` |
 | **ComfyUI** (one hand-built graph) | ComfyUI on :8188 | §3 comfy template | `upscale`, `relight`, `text2img` |
 | **Mixed** (local stage, then ComfyUI) | subprocess + ComfyUI | read `features/relief_ai.py` | `relief_ai`, `portrait` |
+| **Isolated env** (model needs other torch/transformers pins) | subprocess in its own venv under the repo | read `features/image_to_svg.py` + `svg_worker.py` + `svg/setup_env.bat` | `image2svg` |
 | **Chain** (run another feature at the end) | either | §4.6 chaining | `image_edit` → `clarity` |
 
 ## 1. Touchpoint checklist

@@ -7,7 +7,7 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 - Windows box: `start.bat` (git pull, then uvicorn on :8000; needs `.venv\Scripts\python.exe`)
 - UI build (required after any `web/src` change): `cd web && npm run build`
 - UI dev: `cd web && npm run dev` (:5173, proxies `/api` to :8000)
-- Tests (run from repo root, CPU): `RELIEF_BACKEND=lite python test_geom.py`, then `python test_pipeline.py` and `python test_features.py` (currently fails, see `docs/KNOWN_ISSUES.md`). Plain assert scripts; pytest is not configured.
+- Tests (run from repo root, CPU): `RELIEF_BACKEND=lite python test_geom.py`, then `python test_pipeline.py` and `python test_features.py` (currently fails, see `docs/KNOWN_ISSUES.md`), and `python test_image2svg.py`. Plain assert scripts; pytest is not configured.
 - UI typecheck (build does not typecheck): `cd web && npx tsc --noEmit -p .`
 - Legacy Gradio: `python app_gradio.py` (:7860)
 
@@ -24,6 +24,7 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 | ComfyUI install, weights, start | `comfy_manager.py`; graph client `features/_comfy.py` |
 | Chat LLM (llama.cpp) | `llm_manager.py`; UI `web/src/Chat.tsx` |
 | TTS | `models_tts.py`, `features/text_to_speech.py` |
+| Vectorize (image → SVG, isolated venv) | `features/image_to_svg.py`, `features/_svg.py`, `svg_worker.py`, `svg/` |
 | Progress, VRAM telemetry | `relief_progress.py`, `system_info.py` |
 | UI shell and studio | `web/src/App.tsx`, `studio.tsx`, `Controls.tsx`, `Results.tsx` |
 | Legacy API / Docker | `service.py`, `Dockerfile` |

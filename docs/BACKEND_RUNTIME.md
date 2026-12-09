@@ -54,8 +54,9 @@ Facts:
 2. Every loader is `@functools.lru_cache(maxsize=1)` and listed in `models.unload_all()`.
 3. Local GPU feature: start `run()` with `ComfyUIClient().free()` (it swallows errors when ComfyUI is down).
 4. Comfy feature: the server already ran `unload_all`. Call `client.free()` before a heavy graph if an earlier graph may hold different weights.
-5. Local stage then ComfyUI stage: put the torch stage in a subprocess (`depth_worker.py`), or `unload_all()` + `client.free()` between stages.
-6. Don't assume the LLM is down. For peaks over ~4 GB consider checking `llm_manager.is_running()` and failing with a clear message.
+5. Model needs different torch/transformers pins: give it its own venv inside the repo (git-ignored) and a subprocess worker with a stdout protocol; redirect every cache into that folder with process-local env vars. Template: `svg/setup_env.bat`, `svg/_env.bat`, `svg_worker.py`, `features/image_to_svg.py`. Never install conflicting pins into `.venv` (ComfyUI shares it).
+6. Local stage then ComfyUI stage: put the torch stage in a subprocess (`depth_worker.py`), or `unload_all()` + `client.free()` between stages.
+7. Don't assume the LLM is down. For peaks over ~4 GB consider checking `llm_manager.is_running()` and failing with a clear message.
 
 ## 3. Lite vs full (`backends.py`)
 
@@ -122,6 +123,7 @@ get(); preview_url()
 | `LLAMA_CPP_DIR` | `<repo-parent>/llama.cpp-prism` | `llm_manager` |
 | `LLM_MODELS_DIR` | `<repo-parent>/llm-models` | `llm_manager` |
 | `LLM_URL` / `LLM_CTX` / `LLM_DOWNLOAD_SEGMENTS` | `127.0.0.1:8899` / `8192` / `8` | `llm_manager` |
+| `SVG_PYTHON` | `svg/env/.venv/Scripts/python.exe` (Windows) | `features/image_to_svg` worker interpreter |
 | `RELIEF_API` | `http://localhost:8000` | `web/vite.config.ts` dev proxy |
 
 Runtime data: `data/jobs/<job>/` (inputs, artifacts, `job.json`), `data/hy3d_*.json`, `out/` (tests, Gradio), `~/.cache/huggingface`, torch hub dir, `COMFY_DIR/comfy.log(.prev)`, `COMFY_DIR/models/loras`, `LLAMA_DIR/llama-server.log`.

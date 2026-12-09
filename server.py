@@ -261,6 +261,8 @@ def _human_size(nbytes):
 
 
 def _model_label(feat, coerced):
+    if feat.id == "image2svg":
+        return "Unlimited-SVG 3B (BF16)"
     if feat.id == "text2speech":
         return {"clone": "Chatterbox (clone)", "design": "Indic Parler-TTS",
                 "preset": "Indic Parler-TTS"}.get(coerced.get("mode"), "Text-to-Speech")
@@ -359,7 +361,7 @@ async def run_feature(fid: str, file: UploadFile = File(None),
     meta = _build_meta(feat, coerced, artifacts, duration)
     thumb = next((urls[k] for k in ("heightmap", "image") if k in urls),
                  next((u for u in urls.values()
-                       if u.lower().endswith((".png", ".jpg", ".jpeg", ".webp"))), None))
+                       if u.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".svg"))), None))
     record = {"job": job, "feature": fid, "name": feat.name, "icon": feat.icon,
               "engine": feat.engine, "created_at": time.time(), "duration_s": meta["duration_s"],
               "artifacts": urls, "thumb": thumb, "meta": meta}

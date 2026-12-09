@@ -9,11 +9,11 @@ const eyebrow: React.CSSProperties = { font: '600 11px var(--hf-font-sans)', let
 function kindOf(url: string): 'glb' | 'image' | 'audio' | 'mesh' {
   const u = url.toLowerCase()
   if (u.endsWith('.glb') || u.endsWith('.gltf')) return 'glb'
-  if (/\.(png|jpg|jpeg|webp)$/.test(u)) return 'image'
+  if (/\.(png|jpg|jpeg|webp|svg)$/.test(u)) return 'image'
   if (/\.(wav|mp3|flac|ogg|m4a)$/.test(u)) return 'audio'
   return 'mesh'
 }
-const ARTLABEL: Record<string, string> = { heightmap: 'Heightmap', preview3d: '3D preview', stl: 'STL mesh', image: 'Image', depth_16bit: 'Depth (16-bit)', depth_preview: 'Depth preview', normal: 'Normal map', relief_heat: 'Heat map', depth_heat: 'Heat map', heat3d: '3D heat map', audio: 'Speech', depth_map: 'Depth map', relief_16bit: 'Relief (16-bit)' }
+const ARTLABEL: Record<string, string> = { heightmap: 'Heightmap', preview3d: '3D preview', stl: 'STL mesh', image: 'Image', depth_16bit: 'Depth (16-bit)', depth_preview: 'Depth preview', normal: 'Normal map', relief_heat: 'Heat map', depth_heat: 'Heat map', heat3d: '3D heat map', audio: 'Speech', depth_map: 'Depth map', relief_16bit: 'Relief (16-bit)', svg: 'SVG (CNC-ready)', svg_original: 'SVG (model original)' }
 
 function ArtifactCard({ name, url }: { name: string; url: string }) {
   const kind = kindOf(url)

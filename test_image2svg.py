@@ -1,0 +1,113 @@
+"""
+test_image2svg.py — Vectorize feature: schema/coerce, SVG clean-up, sanitizer, setup error.
+CPU only, runs on the Mac (the model itself is verified on the GPU box).
+Run from repo root: python test_image2svg.py
+"""
+import os
+os.environ.setdefault("RELIEF_BACKEND", "lite")
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from PIL import Image
+from features import REGISTRY
+from features import _svg
+from features import image_to_svg
+
+# --- real model outputs from svg/spike2 on the RTX 3060 (2026-12-09) ---
+LOGO = """<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g id="background"><path fill="#ffffff" d="M0 0H1024V1024H0Z"/></g>
+  <g id="circular-emblem"><path fill="#153b85" d="M512 97C733 97 913 283 913 512 913 741 733 927 512 927 291 927 112 741 112 512 112 283 291 97 512 97Z"/></g>
+  <g id="upward-arrow"><path fill="#fbc11b" d="M512 229 781 720H605V640H420V720H244Z"/></g>
+</svg>"""
+PORTRAIT = """<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="0.12" y2="1">
+      <stop offset="0" stop-color="#11121b"/><stop offset="1" stop-color="#08090e"/></linearGradient>
+    <radialGradient id="lowerShade" cx="0.35" cy="1" r="0.65">
+      <stop offset="0" stop-color="#020306" stop-opacity="0.65"/><stop offset="1" stop-color="#04050a" stop-opacity="0"/></radialGradient>
+    <filter id="soft"><feGaussianBlur stdDeviation="5"/></filter>
+  </defs>
+  <g id="background"><path fill="url(#base)" d="M224 0H800V1024H224Z"/></g>
+  <g id="shade"><path fill="url(#lowerShade)" d="M224 0H800V1024H224Z"/></g>
+  <ellipse cx="512" cy="400" rx="100" ry="140" fill="#c0a080" filter="url(#soft)"/>
+</svg>"""
+EVIL = """junk before <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100" onload="alert(1)">
+  <script>alert(1)</script>
+  <foreignObject><div>x</div></foreignObject>
+  <image href="http://evil/x.png"/>
+  <a href="javascript:alert(1)"><path d="M0 0L10 10"/></a>
+  <path d="M1 1L5 5" fill="url(http://evil/p)" onclick="alert(1)" style="fill:url(javascript:alert(1))"/>
+  <use xlink:href="http://evil/s.svg#x"/>
+  <use href="#ok"/>
+  <rect id="ok" x="10" y="10" width="5" height="5" fill="#123456"/>
+</svg> junk after"""
+
+
+def shapes(svg):
+    root = ET.fromstring(svg)
+    return [el for el in root.iter() if el.tag.rsplit("}", 1)[-1] in _svg._SHAPES]
+
+
+# 1. schema + coerce
+feat = REGISTRY["image2svg"]
+sch = feat.schema()
+assert sch["id"] == "image2svg" and sch["needs_image"] and sch["engine"] == "local"
+p = feat.coerce({"width_mm": 99999, "style": "bogus", "max_tokens": "12", "remove_background": "false"})
+assert p["width_mm"] == 3000 and p["style"] == "flat" and p["max_tokens"] == 1000
+assert p["remove_background"] is False
+print("schema/coerce OK")
+
+# 2. sanitizer
+clean = _svg.clean_svg(EVIL, style="original", drop_background=False)
+low = clean.lower()
+for bad in ("script", "foreignobject", "onload", "onclick", "javascript", "evil", "<ns0:a", "<a "):
+    assert bad not in low, bad
+assert 'href="#ok"' in clean and "#123456" in clean
+for doc in ('<svg xmlns="http://www.w3.org/2000/svg"><!DOCTYPE x [<!ENTITY a "b">]></svg>', "no svg here"):
+    try:
+        _svg.clean_svg(doc); raise AssertionError("should reject: " + doc[:30])
+    except (ValueError, ET.ParseError):
+        pass
+print("sanitizer OK")
+
+# 3. logo, flat: background removed, colours kept, mm size, square crop
+flat = _svg.clean_svg(LOGO, src_w=1024, src_h=1024, style="flat", width_mm=150)
+root = ET.fromstring(flat)
+assert root.get("width") == "150mm" and root.get("height") == "150mm"
+assert root.get("viewBox") == "0 0 1024 1024"
+fills = [el.get("fill") for el in shapes(flat)]
+assert fills == ["#153b85", "#fbc11b"], fills
+keep = _svg.clean_svg(LOGO, src_w=1024, src_h=1024, style="flat", drop_background=False)
+assert len(shapes(keep)) == 3
+print("logo flat OK")
+
+# 4. outline: no fills, black strokes in viewBox units for 0.5 mm at 100 mm wide
+out = _svg.clean_svg(LOGO, src_w=1024, src_h=1024, style="outline", width_mm=100, stroke_mm=0.5)
+for el in shapes(out):
+    assert el.get("fill") == "none" and el.get("stroke") == "#000000"
+    assert abs(float(el.get("stroke-width")) - 0.5 * 1024 / 100) < 0.01
+print("outline OK")
+
+# 5. portrait aspect (576 x 1024 content inside the padded square): crop + flatten
+port = _svg.clean_svg(PORTRAIT, src_w=900, src_h=1600, style="flat", width_mm=90)
+root = ET.fromstring(port)
+assert root.get("viewBox") == "224 0 576 1024", root.get("viewBox")
+assert root.get("width") == "90mm" and root.get("height") == "160mm"
+assert "url(" not in port and "Gradient" not in port and "filter" not in port
+remaining = shapes(port)          # background box dropped, faint shade dropped, ellipse kept
+assert len(remaining) == 1 and remaining[0].get("fill") == "#c0a080", [e.attrib for e in remaining]
+print("portrait crop/flatten OK")
+
+# 6. feature run without the isolated env → clear setup error (the Mac has none)
+if not image_to_svg._python().exists():
+    outd = Path("out/image2svg"); outd.mkdir(parents=True, exist_ok=True)
+    src = outd / "src.png"; Image.new("RGB", (64, 64), "white").save(src)
+    try:
+        feat.run({"image": str(src)}, feat.coerce({}), outd)
+        raise AssertionError("expected setup error")
+    except RuntimeError as e:
+        assert "setup_env.bat" in str(e), e
+    print("missing-env error OK")
+
+print("OK: image2svg")

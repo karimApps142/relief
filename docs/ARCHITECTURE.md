@@ -27,6 +27,8 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 | `relief_progress.py` | Process-global progress for local relief engine. |
 | `system_info.py` | Telemetry (nvidia-smi, disk); `set_resident` (VRAM owner). |
 | `depth_worker.py` | Depth-stage subprocess (used by `relief_ai`). |
+| `svg_worker.py` | Unlimited-SVG subprocess, runs in the isolated `svg/env` venv (used by `image2svg`). |
+| `svg/` | `setup_env.bat` (isolated Python 3.12 venv, torch 2.6, weights, all inside `svg/env/`, git-ignored), `_env.bat` (process-local cache redirects), `spike*.py/bat` (GPU measurements). |
 | `models.py` | Lazy GPU model loaders. |
 | `model_manager.py` | CORE weight status/download; lite→full gate. |
 | `models_tts.py` | Qwen3-TTS and MMS, in-process. |
@@ -217,9 +219,10 @@ Backend: **geo** CPU/numpy · **local** in-process torch/CPU models · **comfy**
 | `face_restore` | `features/face_restore.py` | local (`models.restore_faces`) | GFPGAN v1.4, retinaface |
 | `image3d` | `features/image_to_3d.py` | comfy (Hunyuan3D; texture needs rasterizer) | `Kijai/Hunyuan3D-2_safetensors` dit-v2-0 fp16; paint/delight fetched by wrapper nodes |
 | `apply_texture` | `features/apply_texture.py` | comfy | Qwen-Image-Edit set |
+| `image2svg` | `features/image_to_svg.py` (+ `_svg.py` clean-up) | proc (`svg_worker.py` in isolated `svg/env` venv) | `baidu/Unlimited-SVG` (3B MoE, BF16 6.7 GB) |
 | `text2speech` | `features/text_to_speech.py` | local (`models_tts`) | Qwen3-TTS 1.7B (3 variants), MMS hin/urd/eng |
 
-17 classes registered in `features/__init__.py`. Registration order = UI rail order; the first (`relief`) is the default tab.
+18 classes registered in `features/__init__.py`. Registration order = UI rail order; the first (`relief`) is the default tab.
 
 ## 7. Models and external services
 
@@ -241,6 +244,7 @@ Backend: **geo** CPU/numpy · **local** in-process torch/CPU models · **comfy**
   - `ostris/krea2_turbo_style_reference` → `krea2_style_reference.safetensors`
   - `Kijai/Hunyuan3D-2_safetensors` → `hunyuan3d-dit-v2-0-fp16.safetensors` (`diffusion_models/hy3dgen`); paint/delight models downloaded at runtime by the wrapper's DownloadAndLoad nodes.
 - **Custom nodes (git):** `city96/ComfyUI-GGUF`, `kijai/ComfyUI-IC-Light`, `ssitu/ComfyUI_UltimateSDUpscale`, `ostris/ComfyUI-Krea2-Ostris-Edit`, `kijai/ComfyUI-Hunyuan3DWrapper`, `cubiq/ComfyUI_essentials`.
+- **Vectorize:** `baidu/Unlimited-SVG` (single `model-00001-of-000001.safetensors`, 6.67 GB) in `svg/env/cache/hf/hub`, isolated venv torch 2.6.0+cu124 / transformers 4.46.3.
 - **TTS:** `Qwen/Qwen3-TTS-12Hz-1.7B-{VoiceDesign,CustomVoice,Base}`, `facebook/mms-tts-{hin,urd-script_arabic,eng}`; packages `qwen-tts`, `uroman`.
 - **Chat LLM:** `prism-ml/Ternary-Bonsai-27B-gguf` (`Ternary-Bonsai-27B-Q2_0.gguf`), `prism-ml/Bonsai-27B-gguf` (`Bonsai-27B-Q1_0.gguf`); llama.cpp fork `github.com/PrismML-Eng/llama.cpp`.
 - **Tools:** nvidia-smi, cmake, git, pip. Rasterizer wheel from HF `doang/ComfyUI-Wheels`.
@@ -259,7 +263,7 @@ Backend: **geo** CPU/numpy · **local** in-process torch/CPU models · **comfy**
 | Access | localhost | Tailscale `100.86.189.84:8000` (per `start.bat`) |
 
 - **Docker:** `Dockerfile` (`nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04`) runs `service:app`: legacy `/relief` only, no `/api/*`, no UI, no ComfyUI. Sets `RELIEF_BACKEND=auto`. Build status **unclear**.
-- **Env:** `RELIEF_BACKEND` (lite), `RELIEF_OUT_ROOT` (server `data/jobs`; service `data/relief_jobs`), `COMFYUI_DIR` (`<repo-parent>/ComfyUI`), `COMFYUI_URL` (127.0.0.1:8188, host:port), `COMFYUI_VRAM` (`lowvram`), LLM vars (§4.8), `HY3D_WORKFLOW_API`, `RELIEF_API` (Vite dev).
+- **Env:** `RELIEF_BACKEND` (lite), `RELIEF_OUT_ROOT` (server `data/jobs`; service `data/relief_jobs`), `COMFYUI_DIR` (`<repo-parent>/ComfyUI`), `COMFYUI_URL` (127.0.0.1:8188, host:port), `COMFYUI_VRAM` (`lowvram`), LLM vars (§4.8), `HY3D_WORKFLOW_API`, `RELIEF_API` (Vite dev), `SVG_PYTHON` (default `svg/env/.venv` python).
 - **Ports:** API 8000, Gradio 7860, ComfyUI 8188, llama-server 8899, Vite 5173.
 
 ## 9. Testing
