@@ -11,3 +11,6 @@ test_relief.png
 test_relief.stl
 sample_input.png
 # HF model cache lives in ~/.cache/huggingface — outside the repo by design
+
+# Unlimited-SVG isolated env: venv, weights, caches (svg/setup_env.bat)
+svg/env/
