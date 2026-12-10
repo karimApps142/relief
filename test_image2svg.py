@@ -6,6 +6,7 @@ Run from repo root: python test_image2svg.py
 import os
 os.environ.setdefault("RELIEF_BACKEND", "lite")
 import re
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -53,10 +54,13 @@ def shapes(svg):
 feat = REGISTRY["image2svg"]
 sch = feat.schema()
 assert sch["id"] == "image2svg" and sch["needs_image"] and sch["engine"] == "local"
-p = feat.coerce({"width_mm": 99999, "style": "bogus", "length_limit": "12", "remove_background": "false"})
+p = feat.coerce({"width_mm": 99999, "style": "bogus", "length_limit": "12", "background": "bogus"})
 assert p["width_mm"] == 3000 and p["style"] == "flat" and p["length_limit"] == "full"
 assert feat.coerce({})["drop_faint"] is True
-assert p["remove_background"] is False
+assert p["background"] == "plain"
+styles = {c["value"]: c for c in next(q for q in sch["params"] if q["name"] == "style")["choices"]}
+assert all(styles[k].get("desc") for k in ("flat", "outline", "original"))
+assert "CNC" in styles["flat"]["desc"] and "laser cutting" in styles["outline"]["desc"]
 print("schema/coerce OK")
 
 # 2. sanitizer
@@ -190,7 +194,7 @@ def fake_run(body, label):
     try:
         d = Path(f"out/image2svg/{label}"); d.mkdir(parents=True, exist_ok=True)
         src = d / "src.png"; Image.new("RGB", (1024, 1024), "white").save(src)
-        pr = feat.coerce({"length_limit": "4000", "style": "original", "remove_background": False})
+        pr = feat.coerce({"length_limit": "4000", "style": "original", "background": "keep"})
         arts = feat.run({"image": str(src)}, pr, d)
         return arts, pr.get("_notice")
     finally:
@@ -205,5 +209,72 @@ arts, note = fake_run(f"print('LOOP 3000', flush=True); Path(a.out).write_text({
 assert note and "repeating" in note, note
 assert len(shapes(Path(arts["svg"]).read_text())) == 4              # 3 real + 1 copy of the repeat
 print("truncated / loop salvage OK")
+
+# 11. background removal: relative/curved/percent/transformed backdrops, layered backdrops,
+#     grey padding bars of a non-square input (outside the image) always removed
+def n_shapes(svg):
+    return len(shapes(svg))
+W = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048">{}</svg>'
+for body, want in [
+    ('<path d="m0 0h2048v2048h-2048z" fill="#fff"/><circle cx="1024" cy="1024" r="300"/>', 1),
+    ('<rect width="100%" height="100%" fill="#eee"/><rect x="900" y="900" width="200" height="200"/>', 1),
+    ('<g transform="translate(1024 1024)"><rect x="-1024" y="-1024" width="2048" height="2048"/></g>'
+     '<path d="M0 0C700 -10 1400 10 2048 0L2048 2048L0 2048Z"/><path d="M800 800L1200 800L1200 1200Z"/>', 1),
+    ('<circle cx="1024" cy="1024" r="600"/><rect x="900" y="900" width="200" height="200" fill="#fff"/>', 2),
+]:
+    assert n_shapes(_svg.clean_svg(W.format(body), 2048, 2048, style="original")) == want, body
+bars = ('<rect width="2048" height="512" fill="#7f7f7f"/><rect y="512" width="2048" height="1024" fill="#3a5"/>'
+        '<rect y="1536" width="2048" height="512" fill="#7f7f7f"/><circle cx="1024" cy="1024" r="300"/>')
+assert n_shapes(_svg.clean_svg(W.format(bars), 2000, 1000, style="original")) == 1
+assert n_shapes(_svg.clean_svg(W.format(bars), 2000, 1000, style="original", drop_background=False)) == 2
+print("background removal OK")
+
+# 12. Cut out subject: input is masked onto white before the worker sees it (lite backend's
+#     mask is all-ones, so the image passes through unchanged)
+d = Path("out/image2svg/cutout"); d.mkdir(parents=True, exist_ok=True)
+seen = d / "seen.txt"
+fk = d / "fake.py"
+fk.write_text(textwrap.dedent(f"""
+    import argparse
+    from pathlib import Path
+    ap = argparse.ArgumentParser()
+    for k in ("--image", "--out", "--max-tokens", "--partial"): ap.add_argument(k)
+    a = ap.parse_args()
+    Path({json.dumps(str(seen))}).write_text(a.image)
+    Path(a.out).write_text({json.dumps(LOGO)}, encoding="utf-8")
+    print("DONE 10", flush=True)
+"""))
+os.environ["SVG_PYTHON"], os.environ["SVG_WORKER"] = sys.executable, str(fk)
+try:
+    src = d / "src.png"; Image.new("RGBA", (300, 200), (255, 0, 0, 255)).save(src)
+    feat.run({"image": str(src)}, feat.coerce({"background": "cutout"}), d)
+finally:
+    del os.environ["SVG_PYTHON"], os.environ["SVG_WORKER"]
+assert seen.read_text().endswith("image2svg_input.png")
+assert Image.open(d / "image2svg_input.png").size == (300, 200)
+print("cut out subject OK")
+
+# 13. Cancel kills a running worker (here one that would sleep 60 s) and the run says so
+import threading
+fk = Path("out/image2svg/fake_slow.py")
+fk.write_text("import time\nprint('LOADED', flush=True)\ntime.sleep(60)\n")
+os.environ["SVG_PYTHON"], os.environ["SVG_WORKER"] = sys.executable, str(fk)
+err = []
+def go():
+    try:
+        d = Path("out/image2svg/cancel"); d.mkdir(parents=True, exist_ok=True)
+        src = d / "src.png"; Image.new("RGB", (64, 64), "white").save(src)
+        feat.run({"image": str(src)}, feat.coerce({}), d)
+    except RuntimeError as e:
+        err.append(str(e))
+t = threading.Thread(target=go); t0 = time.time(); t.start()
+time.sleep(1.5)
+assert relief_progress.cancel() is True
+t.join(20)
+del os.environ["SVG_PYTHON"], os.environ["SVG_WORKER"]
+assert not t.is_alive() and err == ["Cancelled."], err
+assert time.time() - t0 < 15 and image_to_svg._WORKER is None
+assert not relief_progress.get()["active"]
+print("cancel OK")
 
 print("OK: image2svg")

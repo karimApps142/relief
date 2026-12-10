@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Studio } from './studio'
-import type { ParamSpec, RunRecord, UploadProgress } from './api'
+import type { Choice, ParamSpec, RunRecord, UploadProgress } from './api'
 import { choiceList, choiceLabel, getLoras, uploadLora, fmtDur } from './api'
 import { Button, Switch, Slider, Segmented, Select } from './ds'
 import { Icon, featureIcon } from './icons'
@@ -88,6 +88,29 @@ function valueText(p: ParamSpec, v: any): string {
   return ''
 }
 
+// One line per option (choices that carry `desc`): what each is for, the selected one
+// highlighted. Clicking a line selects that option.
+function ChoiceNotes({ choices, value, onChange }: { choices: Choice[]; value: any; onChange: (v: any) => void }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      {choices.filter((c) => c.desc).map((c) => {
+        const on = c.value === value
+        return (
+          <button key={c.value} type="button" onClick={() => onChange(c.value)}
+            style={{ textAlign: 'left', cursor: 'pointer', padding: '7px 10px', borderRadius: 9,
+              border: `1px solid ${on ? 'var(--hf-border-strong)' : 'transparent'}`,
+              background: on ? 'var(--hf-fill-soft)' : 'none',
+              font: '400 11.5px var(--hf-font-sans)', lineHeight: 1.45,
+              color: on ? 'var(--hf-text-secondary)' : 'var(--hf-text-tertiary)' }}>
+            <strong style={{ fontWeight: 600, color: on ? 'var(--hf-text-primary)' : 'var(--hf-text-secondary)' }}>{c.label}: </strong>
+            {c.desc}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 function ParamField({ p, value, onChange }: { p: ParamSpec; value: any; onChange: (v: any) => void }) {
   if (p.control === 'switch') {
     return (
@@ -115,6 +138,9 @@ function ParamField({ p, value, onChange }: { p: ParamSpec; value: any; onChange
       )}
       {p.control === 'seg' && <Segmented options={choiceList(p.choices)} value={value} onChange={onChange} />}
       {p.control === 'select' && <Select options={choiceList(p.choices)} value={value} onChange={onChange} />}
+      {(p.control === 'seg' || p.control === 'select') && choiceList(p.choices).some((c) => c.desc) && (
+        <ChoiceNotes choices={choiceList(p.choices)} value={value} onChange={onChange} />
+      )}
       {p.control === 'stepper' && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', height: 40, background: 'var(--hf-surface-2)', border: '1px solid var(--hf-border)', borderRadius: 12, padding: '0 12px' }}>

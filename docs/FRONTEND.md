@@ -32,7 +32,7 @@ Vite + React 18 + TypeScript. No router, no state library, no UI kit. Light them
 ### Run state machine (`useStudio`)
 - `idle → submitting → running → result | error`. `running` starts on the first `progress.active` or after 700 ms.
 - Polls: `/api/progress` every 400 ms and elapsed every 100 ms **only while running**; comfy/models/system status every 2.8 s **always** (also in Chat). Jobs list only at boot and after a successful run.
-- Cancel: aborts the fetch, calls `comfyInterrupt()` unconditionally, drops the late result. Local jobs keep running on the server.
+- Cancel: aborts the fetch, calls `comfyInterrupt()` and `cancelRun()` (`POST /api/cancel`) unconditionally, drops the late result. Local jobs stop only if the feature registered a cancel hook (Vectorize does).
 
 ## 3. How a schema becomes controls (`Controls.tsx`)
 
@@ -51,7 +51,7 @@ Vite + React 18 + TypeScript. No router, no state library, no UI kit. Light them
 | `lora` | `LoraField` | ignores the spec, reads/writes `values.loras`; the param **must** be named `loras` |
 | anything else | label + help only, no input | |
 
-- `choices`: `string[]` or `{value,label}[]` (normalised by `choiceList`). Compared as strings.
+- `choices`: `string[]` or `{value,label,desc?}[]` (normalised by `choiceList`). Compared as strings. If any choice has `desc`, `ChoiceNotes` (Controls.tsx) lists every option's description under a seg/select, the selected one highlighted; clicking a line selects it.
 - `guide: [{h,b}]` → "How it works & tuning tips" panel.
 
 To add a new control type: extend the `control` union in `api.ts` `ParamSpec`, add a branch in `ParamField`, put the component in `ds.tsx`, and (if it needs a value badge) extend `valueText`.

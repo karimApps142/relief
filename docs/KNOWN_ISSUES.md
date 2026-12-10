@@ -23,7 +23,7 @@ Verified in code on 2026-12-09. Ordered by how likely they are to bite someone a
 
 ## Frontend
 14. Switching features mid-run doesn't bump `runId`: the old result shows under the newly selected feature. The rail isn't disabled while running.
-15. Cancel only interrupts ComfyUI; local jobs keep running server-side and the GPU stays busy.
+15. Cancel interrupts ComfyUI and calls `POST /api/cancel`, which only stops jobs that register a hook (`relief_progress.on_cancel`). Vectorize does (kills its worker); other local jobs keep running server-side and the GPU stays busy.
 16. Leaving Chat mid-stream loses the rest of the reply (no abort on unmount; server keeps generating).
 17. A comfy feature without a `comfyReady` branch is gated on the full Krea core (~11.7 GB).
 18. `Results.tsx` preview caption defaults to relief_ai text; pass a label via `relief_progress.set_preview(url, label)` (Vectorize does).
@@ -44,7 +44,7 @@ Verified in code on 2026-12-09. Ordered by how likely they are to bite someone a
 31. `llm_manager.status()` moves files (`_migrate_legacy_models`) as a GET side effect. `_ensure_repo` runs `git reset --hard` on a non-empty llama.cpp dir.
 32. Sapiens, DA3, StableNormal, face-parsing, GFPGAN download on first use and are invisible to model status.
 
-33. `image2svg` peaks at 13.6 GB on the 12 GB card (weights 6.8 GB + fixed ~6.8 GB per image, likely the 2048² image encoder); the Windows driver spills ~1.6 GB to system RAM for ~2 s. It refuses to run while the chat LLM is loaded. Cancel doesn't stop its worker (#15).
+33. `image2svg` peaks at 13.6 GB on the 12 GB card (weights 6.8 GB + fixed ~6.8 GB per image, likely the 2048² image encoder); the Windows driver spills ~1.6 GB to system RAM for ~2 s. It refuses to run while the chat LLM is loaded. Cancel kills its worker; a new run also kills any leftover worker and waits for the old run's cleanup.
 34. `image2svg` is for logos/line art; photos come out as gradient boxes (spike 2026-12-09). Lettering untested.
 35. `image2svg` hard limits from the model: total context 32,768 tokens (≈31.7k output after the ~1.1k image prompt) and input scaled to 2048 px. Longer designs are salvaged (complete shapes kept, notice shown) but are not finished; split dense designs into parts. Long-run speed beyond ~1k tokens is extrapolated, not measured.
 36. A Vectorize run can take ~30 min as one HTTP request. Chrome waits; Firefox's default response timeout is 300 s. If the browser drops it, the job still finishes in `data/jobs/<job>/` but the UI can't reopen it (#20).

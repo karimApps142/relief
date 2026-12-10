@@ -12,6 +12,7 @@ import threading
 _lock = threading.Lock()
 _state = {"active": False, "feature": "relief", "phases": [], "phase_idx": 0, "open_ended": False,
           "tiles_total": 0, "tiles_done": 0, "node": "", "started": 0.0}
+_cancel = {"flag": False, "hooks": []}   # Cancel button → stop the running job's work
 _preview_label = None  # optional caption for the preview card (None → UI default)
 _preview = None       # artifact URL of a mid-run intermediate image (e.g. the depth map the
                       # 2.5D-Relief pipeline shows while the AI stage runs); None = nothing to show
@@ -40,6 +41,7 @@ def start(phases, tiles_total=0, open_ended=False):
     """open_ended: tiles_total is only an upper bound (e.g. a token budget), so the UI
     should show the count instead of a percentage/ETA."""
     with _lock:
+        _cancel.update(flag=False, hooks=[])
         _state.update(active=True, phases=list(phases), phase_idx=0, open_ended=bool(open_ended),
                       tiles_total=int(tiles_total), tiles_done=0,
                       started=time.monotonic(), node=phases[0] if phases else "")
@@ -70,6 +72,36 @@ def label(text):
         if 0 <= i < len(ph):
             ph = list(ph); ph[i] = str(text)
             _state.update(phases=ph, node=str(text))
+
+
+def on_cancel(fn):
+    """Register a callable (e.g. a subprocess's kill) to run when the user cancels this run.
+    Runs at once if the run was already cancelled. Cleared by the next start()."""
+    with _lock:
+        if not _cancel["flag"]:
+            _cancel["hooks"].append(fn)
+            return
+    fn()
+
+
+def cancel():
+    """Cancel the running job: set the flag and call its hooks. Returns True if a job was
+    active. Jobs that register no hook (and don't poll cancelled()) keep running."""
+    with _lock:
+        active = _state["active"]
+        _cancel["flag"] = True
+        hooks, _cancel["hooks"] = _cancel["hooks"], []
+    for fn in hooks:
+        try:
+            fn()
+        except Exception:
+            pass
+    return active
+
+
+def cancelled():
+    with _lock:
+        return _cancel["flag"]
 
 
 def stop():

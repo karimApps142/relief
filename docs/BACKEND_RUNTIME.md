@@ -82,6 +82,7 @@ start(phases, tiles_total=0, open_ended=False)   # percent = 80*done/total in ph
 set_tiles(total); tick_tile(n=1)
 phase(idx)                     # percent = 80 + 20*idx/len(phases)
 label(text)                    # rename the current phase (sub-step text shown as the UI phase)
+on_cancel(fn); cancelled()     # Cancel button → POST /api/cancel → cancel(): flag + call hooks; start() clears both
 stop()                         # 100%, active=False — always in finally
 set_preview(url, label=None)   # url of an ALREADY-WRITTEN /api/jobs/<job>/<file>; label = card caption
 get(); preview_url()

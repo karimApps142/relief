@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   FeatureSchema, RunRecord, Progress, SystemInfo, ModelsStatus, ComfyStatus,
-  getFeatures, getProgress, getSystem, getJobs, getModelsStatus, modelsDownload,
+  getFeatures, getProgress, getSystem, getJobs, getModelsStatus, modelsDownload, cancelRun,
   getComfyStatus, comfyInstall, comfyDownload, comfyStart, comfyRestart, comfyInterrupt,
   comfyInstallKrea2Edit,
   runFeature, fmtDur,
@@ -130,6 +130,7 @@ export function useStudio() {
     runId.current++                              // invalidate the in-flight run
     abortRef.current?.abort()
     comfyInterrupt().catch(() => {})             // stop the GPU work if it's a ComfyUI job
+    cancelRun().catch(() => {})                  // stop local GPU work (Vectorize worker)
     setRunState('idle'); setError(''); setProgress(null)
     addToast('info', 'Run cancelled.')
   }, [addToast])

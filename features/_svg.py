@@ -13,9 +13,11 @@ Pure Python (ElementTree only), so it runs and is tested on the Mac.
 3. style      "original": as generated · "flat": gradients → one solid colour, filters
               and faint overlays (<35 % opacity) removed · "outline": flat, then every
               shape becomes a black stroke with no fill (laser / V-carve).
-4. background drop a first full-canvas solid box (the model always paints one).
+4. background drop the backdrop: every shape at the back of the drawing (document order)
+              that covers >= 90 % of the image, until the first one that doesn't.
 5. size       width/height in mm (keeps the cropped viewBox, so CAM imports to scale).
 """
+import math
 import re
 import xml.etree.ElementTree as ET
 
@@ -299,62 +301,180 @@ def _content_box(vb, src_w, src_h):
     return x + (w - cw) / 2, y + (h - ch) / 2, cw, ch
 
 
-_PATH_TOKEN = re.compile(r"[MLHVZ]|-?\d*\.?\d+(?:[eE][-+]?\d+)?")
+_PATH_TOKEN = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+_PATH_ARGS = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7, "Z": 0}
+_NUM = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+_TRANSFORM = re.compile(r"(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)")
+_NO_RENDER = {"defs", "clipPath", "mask", "pattern", "symbol", "marker"}
 
 
-def _axis_box(el):
-    """Bounding box of a rect, or of a path made only of absolute M/L/H/V/Z; else None."""
+def _path_points(d):
+    """Every end and control point of a path, in absolute coordinates (all commands,
+    absolute and relative). A Bezier lies inside its control points' hull, so the box of
+    these points contains the shape; an arc adds its radius around both ends."""
+    toks = _PATH_TOKEN.findall(d or "")
+    pts, cx, cy, sx, sy, cmd, i = [], 0.0, 0.0, 0.0, 0.0, None, 0
+    while i < len(toks):
+        if toks[i].isalpha():
+            cmd = toks[i]; i += 1
+            if cmd in "Zz":
+                cx, cy = sx, sy
+                continue
+        if cmd is None or cmd in "Zz":
+            return None                              # numbers with no command
+        up, rel = cmd.upper(), cmd.islower()
+        n = _PATH_ARGS[up]
+        args = toks[i:i + n]
+        if len(args) < n or any(a.isalpha() for a in args):
+            return None
+        v = [float(a) for a in args]; i += n
+        ox, oy = (cx, cy) if rel else (0.0, 0.0)
+        if up == "H":
+            cx = v[0] + ox; pts.append((cx, cy))
+        elif up == "V":
+            cy = v[0] + oy; pts.append((cx, cy))
+        elif up == "A":
+            rx, ry, x, y = abs(v[0]), abs(v[1]), v[5] + ox, v[6] + oy
+            for px, py in ((cx, cy), (x, y)):
+                pts += [(px - rx, py - ry), (px + rx, py + ry)]
+            cx, cy = x, y
+        else:
+            pts += [(v[k] + ox, v[k + 1] + oy) for k in range(0, n, 2)]
+            cx, cy = pts[-1]
+            if up == "M":
+                sx, sy = cx, cy
+                cmd = "l" if rel else "L"            # extra pairs after M are line-tos
+    return pts or None
+
+
+def _matrix(text):
+    """SVG transform attribute → (a, b, c, d, e, f)."""
+    m = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    for name, args in _TRANSFORM.findall(text or ""):
+        v = [float(x) for x in _NUM.findall(args)]
+        if name == "matrix" and len(v) == 6:
+            t = tuple(v)
+        elif name == "translate" and v:
+            t = (1, 0, 0, 1, v[0], v[1] if len(v) > 1 else 0)
+        elif name == "scale" and v:
+            t = (v[0], 0, 0, v[1] if len(v) > 1 else v[0], 0, 0)
+        elif name == "rotate" and v:
+            a = math.radians(v[0]); c, s_ = math.cos(a), math.sin(a)
+            px, py = (v[1], v[2]) if len(v) == 3 else (0.0, 0.0)
+            t = (c, s_, -s_, c, px - c * px + s_ * py, py - s_ * px - c * py)
+        elif name in ("skewX", "skewY") and v:
+            k = math.tan(math.radians(v[0]))
+            t = (1, 0, k, 1, 0, 0) if name == "skewX" else (1, k, 0, 1, 0, 0)
+        else:
+            continue
+        m = _mul(m, t)
+    return m
+
+
+def _mul(m, n):
+    a, b, c, d, e, f = m
+    A, B, C, D, E, F = n
+    return (a * A + c * B, b * A + d * B, a * C + c * D, b * C + d * D,
+            a * E + c * F + e, b * E + d * F + f)
+
+
+def _shape_points(el, vb):
+    """Points whose box contains the shape, in its own user space; None if unknown (text)."""
     name = _local(el.tag)
+    vw, vh = vb[2], vb[3]
+
+    def n(attr, ref, default=0.0):
+        v = (el.get(attr) or "").strip()
+        if v.endswith("%"):
+            return _num(v, 0.0) * ref
+        return _num(v, default)
+
     if name == "rect":
-        x, y = _num(el.get("x"), 0), _num(el.get("y"), 0)
-        return x, y, x + _num(el.get("width"), 0), y + _num(el.get("height"), 0)
-    if name != "path":
-        return None
-    d = el.get("d") or ""
-    if set(re.findall(r"[A-DF-Za-df-z]", d)) - set("MLHVZ"):   # curves/relative: not a box
-        return None
-    toks = _PATH_TOKEN.findall(d)
-    if not toks:
-        return None
-    xs, ys, cx, cy, cmd, i = [], [], 0.0, 0.0, None, 0
-    try:
-        while i < len(toks):
-            t = toks[i]
-            if t.isalpha():
-                cmd = t; i += 1
-                if cmd == "Z":
-                    continue
-            if cmd in ("M", "L"):
-                cx, cy = float(toks[i]), float(toks[i + 1]); i += 2
-            elif cmd == "H":
-                cx = float(toks[i]); i += 1
-            elif cmd == "V":
-                cy = float(toks[i]); i += 1
-            else:
-                return None
-            xs.append(cx); ys.append(cy)
-    except (IndexError, ValueError):
-        return None
-    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+        x, y = n("x", vw), n("y", vh)
+        return [(x, y), (x + n("width", vw), y + n("height", vh))]
+    if name in ("circle", "ellipse"):
+        cx, cy = n("cx", vw), n("cy", vh)
+        rx = n("r", vw) if name == "circle" else n("rx", vw)
+        ry = n("r", vh) if name == "circle" else n("ry", vh)
+        return [(cx - rx, cy - ry), (cx + rx, cy + ry)]
+    if name == "line":
+        return [(n("x1", vw), n("y1", vh)), (n("x2", vw), n("y2", vh))]
+    if name in ("polygon", "polyline"):
+        v = [float(x) for x in _NUM.findall(el.get("points") or "")]
+        return list(zip(v[0::2], v[1::2])) or None
+    if name == "path":
+        return _path_points(el.get("d"))
+    return None
 
 
-def _drop_background(root, box):
-    bx, by, bw, bh = box
+def _shape_box(el, vb, parents):
+    """Bounding box of a shape in the root's user space (all ancestor transforms applied)."""
+    pts = _shape_points(el, vb)
+    if not pts:
+        return None
+    m, node = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0), el
+    while node is not None and _local(node.tag) != "svg":
+        m = _mul(_matrix(node.get("transform")), m)
+        node = parents.get(node)
+    a, b, c, d, e, f = m
+    xs = [a * x + c * y + e for x, y in pts]
+    ys = [b * x + d * y + f for x, y in pts]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _painted_shapes(root, parents):
+    """Shapes that are drawn (not inside defs / clip paths / masks), in paint order."""
+    out = []
     for el in root.iter():
         if _local(el.tag) not in _SHAPES:
             continue
-        ab = _axis_box(el)                         # first shape only
-        if ab is None:
-            return
-        x0, y0, x1, y1 = ab
-        ix = max(0.0, min(x1, bx + bw) - max(x0, bx))
-        iy = max(0.0, min(y1, by + bh) - max(y0, by))
-        if ix * iy >= 0.95 * bw * bh:
-            for p in root.iter():
-                if el in list(p):
-                    p.remove(el)
-                    return
-        return
+        node, hidden = parents.get(el), False
+        while node is not None:
+            hidden |= _local(node.tag) in _NO_RENDER
+            node = parents.get(node)
+        if not hidden:
+            out.append(el)
+    return out
+
+
+def _overlap(bb, box):
+    x0, y0, x1, y1 = bb
+    bx, by, bw, bh = box
+    return (max(0.0, min(x1, bx + bw) - max(x0, bx)) *
+            max(0.0, min(y1, by + bh) - max(y0, by)))
+
+
+def _drop_outside(root, box, vb):
+    """Remove shapes entirely outside the image area: the model also paints the grey
+    padding bars of a non-square input. They are cropped from view, but CAM software
+    imports every vector in the file, visible or not."""
+    parents = {c: p for p in root.iter() for c in p}
+    bx, by, bw, bh = box
+    ex, ey = 0.002 * bw, 0.002 * bh                   # bars only touch the image edge
+    for el in _painted_shapes(root, parents):
+        bb = _shape_box(el, vb, parents)
+        if bb is None:
+            continue
+        x0, y0, x1, y1 = bb
+        if x1 <= bx + ex or x0 >= bx + bw - ex or y1 <= by + ey or y0 >= by + bh - ey:
+            parents[el].remove(el)
+
+
+def _drop_background(root, box, vb=None, cover=0.90):
+    """Remove the backdrop: shapes at the back (document order = paint order) that each cover
+    >= `cover` of the image, stopping at the first that doesn't. The model paints its
+    backdrop first, sometimes as several layered boxes; one with curves or relative path
+    commands counts too. Returns the number removed."""
+    vb = vb or _view_box(root)
+    parents = {c: p for p in root.iter() for c in p}
+    removed = 0
+    for el in _painted_shapes(root, parents):
+        bb = _shape_box(el, vb, parents)
+        if bb is None or _overlap(bb, box) < cover * box[2] * box[3]:
+            break
+        parents[el].remove(el)
+        removed += 1
+    return removed
 
 
 # ---------------------------------------------------------------- entry point
@@ -368,8 +488,9 @@ def clean_svg(text, src_w=0, src_h=0, style="flat", width_mm=200.0, stroke_mm=0.
     _dedupe(root)
     if style in ("flat", "outline"):
         _flatten(root, drop_faint=drop_faint)
+    _drop_outside(root, box, _view_box(root))
     if drop_background:
-        _drop_background(root, box)
+        _drop_background(root, box, _view_box(root))
     bx, by, bw, bh = box
     width_mm = max(1.0, float(width_mm))
     if style == "outline":

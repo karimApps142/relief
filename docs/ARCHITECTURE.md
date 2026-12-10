@@ -176,6 +176,7 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 | GET | `/api/features` | `list_features` → schemas |
 | POST | `/api/features/{fid}/run` | `run_feature`; multipart `file`, `file2`, `params`; 500 → `{job, error}` |
 | GET | `/api/progress` | `progress`; `engine` comfy/local, `preview` |
+| POST | `/api/cancel` | `cancel_run`; `relief_progress.cancel()` (runs registered hooks, e.g. Vectorize kills its worker) |
 | GET | `/api/system` | `system` |
 | GET | `/api/jobs?limit=24` | `list_jobs` |
 | GET | `/api/jobs/{job}/{name}` | `get_artifact` |

@@ -1,7 +1,7 @@
 // API client + types for Relief Studio. Same-origin "/api/..." (FastAPI serves the UI
 // in prod; Vite proxies in dev). Everything the UI shows comes from these — no mocks.
 
-export type Choice = { value: string; label: string }
+export type Choice = { value: string; label: string; desc?: string }
 export type ParamSpec = {
   name: string
   type: 'number' | 'bool' | 'select' | 'text' | 'lora'
@@ -187,6 +187,7 @@ export const comfyInstallKrea2Edit = () => post('/api/comfy/install-krea2-edit')
 export const comfyStart = () => post('/api/comfy/start')
 export const comfyRestart = () => post('/api/comfy/restart')
 export const comfyInterrupt = () => post('/api/comfy/interrupt')
+export const cancelRun = () => post('/api/cancel')
 
 export const getLlmStatus = (): Promise<LlmStatus> => get('/api/llm/status')
 export const llmInstallPrebuilt = () => post('/api/llm/install-prebuilt')

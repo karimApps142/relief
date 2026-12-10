@@ -14,10 +14,11 @@ is refused.
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from .base import Feature, ParamSpec
 from . import _svg
@@ -83,6 +84,53 @@ def _free_gpu():
                 pass
 
 
+_WORKER = None          # the running worker (one at a time: it needs the whole GPU)
+_RUN_LOCK = threading.Lock()   # a new run waits for a killed run to finish its cleanup
+
+
+def _start_worker(cmd, **kw):
+    global _WORKER
+    _WORKER = subprocess.Popen(cmd, **kw)
+    return _WORKER
+
+
+def _kill_worker(proc=None):
+    """Kill `proc` (default: whichever worker is running). A finished run passes its own
+    worker, so it can never kill the worker of a run that started after it."""
+    global _WORKER
+    proc = proc or _WORKER
+    if proc is _WORKER:
+        _WORKER = None
+    if proc is not None and proc.poll() is None:
+        proc.kill()
+        try:
+            proc.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def _check_cancel():
+    import relief_progress
+    if relief_progress.cancelled():
+        raise RuntimeError("Cancelled.")
+
+
+def _cut_out_subject(src, dest):
+    """Mask the main subject (the Cutout feature's model) and put it on white, so the
+    model draws only the subject. Runs before the worker; _free_gpu() unloads the mask net."""
+    import numpy as np
+    from backends import get_backend
+    with Image.open(src) as im:
+        rgb = ImageOps.exif_transpose(im).convert("RGB")
+    mask = np.clip(np.asarray(get_backend("auto").remove_background(rgb, "lucida"),
+                              np.float32), 0.0, 1.0)
+    alpha = Image.fromarray((mask * 255).astype(np.uint8), "L")
+    if alpha.size != rgb.size:
+        alpha = alpha.resize(rgb.size, Image.Resampling.BILINEAR)
+    Image.composite(rgb, Image.new("RGB", rgb.size, (255, 255, 255)), alpha).save(dest)
+    return str(dest)
+
+
 class _LivePreview:
     """Publishes the half-generated SVG as the run's mid-run preview, at most once a second.
 
@@ -138,16 +186,21 @@ class ImageToSVGFeature(Feature):
         {"h": "What works", "b": "Flat logos, icons, line drawings, clip-art and sign designs. "
                                  "Photos and shaded images come out as soft gradient blobs: "
                                  "use Relief for those."},
-        {"h": "Styles", "b": "Flat: gradients become one solid colour, blur and faint overlays "
-                             "are removed (best for CAM). Outline: every shape becomes a thin "
-                             "black line with no fill (laser cutting, V-carve). Original: the "
-                             "model's SVG as generated."},
+        {"h": "Which style", "b": "CNC router (V-carve, pocket, profile): Flat. Laser engraving "
+                                  "filled areas: Flat. Laser cutting or scoring along lines: "
+                                  "Outline. Original is for viewing or editing in Inkscape / "
+                                  "Illustrator, not for machines."},
+        {"h": "Background", "b": "Remove backdrop drops the solid boxes the model paints behind "
+                                 "the design (logos on a plain background). Cut out subject first "
+                                 "masks the main subject with AI and erases everything behind it "
+                                 "(photos, busy scenes), then vectorizes only the subject."},
         {"h": "Size", "b": "The SVG is written in millimetres at the width you set, cropped to "
                            "the image's own aspect, so it imports to scale in CAM software."},
-        {"h": "Speed", "b": "About 25 tokens/s after a ~12 s start; the drawing appears live. "
-                            "Simple logo ~10 s · detailed drawing (1–5k tokens) 1–4 min · very "
-                            "dense design (10k) ~8–10 min · model maximum (~31k) roughly 25–35 min. "
-                            "Cancel does not stop a run that has started."},
+        {"h": "Speed", "b": "The model loads first (phase \"Loading model\"; it has taken up "
+                            "to ~5 min on the box). Then about 25 tokens/s and the drawing appears "
+                            "live: simple logo ~10 s · detailed drawing (1–5k tokens) 1–4 min · "
+                            "very dense design (10k) ~8–10 min · model maximum (~31k) roughly "
+                            "25–35 min. Cancel stops the run and frees the GPU."},
         {"h": "Complete designs", "b": "Length limit Full lets the model run to its own maximum "
                                        "(~31,700 tokens). If it repeats itself or hits that "
                                        "maximum, everything drawn so far is kept and a notice "
@@ -159,14 +212,29 @@ class ImageToSVGFeature(Feature):
     ]
     params = [
         ParamSpec("style", "select", "flat", "Style", control="seg",
-                  choices=[{"value": "flat", "label": "Flat"},
-                           {"value": "outline", "label": "Outline"},
-                           {"value": "original", "label": "Original"}],
-                  help="Flat: solid colours for CAM. Outline: lines only, for laser / V-carve."),
+                  choices=[{"value": "flat", "label": "Flat",
+                            "desc": "Best for CNC routers (V-carve, pocket, profile) and laser "
+                                    "engraving. Solid filled shapes in clean colours: gradients "
+                                    "become one colour, shadows and glows are removed."},
+                           {"value": "outline", "label": "Outline",
+                            "desc": "Best for laser cutting and scoring. Every shape becomes a "
+                                    "thin black line with no fill. Overlapping shapes all show, "
+                                    "so check for double cuts."},
+                           {"value": "original", "label": "Original",
+                            "desc": "Exactly what the model drew, with gradients and "
+                                    "transparency. For viewing or editing in Inkscape / "
+                                    "Illustrator, not for machines."}]),
         ParamSpec("width_mm", "number", 200, "Output width", 10, 3000, 5, suffix=" mm",
                   help="Physical width of the SVG; height follows the image aspect."),
-        ParamSpec("remove_background", "bool", True, "Remove background",
-                  help="Drop the full-canvas background box the model paints."),
+        ParamSpec("background", "select", "plain", "Background", control="seg",
+                  choices=[{"value": "keep", "label": "Keep",
+                            "desc": "Keep everything the model draws, backdrop included."},
+                           {"value": "plain", "label": "Remove",
+                            "desc": "Drop the solid backdrop the model paints behind the "
+                                    "design. For logos and art on a plain background."},
+                           {"value": "cutout", "label": "Cut out subject",
+                            "desc": "For photos and busy scenes: AI masks the main subject "
+                                    "and erases everything behind it before drawing."}]),
         ParamSpec("stroke_mm", "number", 0.3, "Outline width", 0.05, 3, 0.05, suffix=" mm",
                   group="advanced", depends_on={"param": "style", "value": "outline"}),
         ParamSpec("length_limit", "select", "full", "Length limit", group="advanced",
@@ -190,11 +258,14 @@ class ImageToSVGFeature(Feature):
             raise RuntimeError(_SETUP_HINT)
         src = inputs["image"]
         with Image.open(src) as im:
-            src_w, src_h = im.size
+            src_w, src_h = ImageOps.exif_transpose(im).size  # the worker rotates by EXIF too
         lim = str(params.get("length_limit") or "full")
         max_tokens = 0 if lim == "full" else int(lim)        # 0 = model context maximum
+        background = params.get("background") or "plain"
 
-        _free_gpu()
+        _kill_worker()                    # a worker left over from an earlier run holds the GPU
+        if not _RUN_LOCK.acquire(timeout=60):
+            raise RuntimeError("The previous Vectorize run is still stopping. Try again shortly.")
         raw_path = out_dir / "image2svg_raw.txt"
         partial_path = out_dir / "image2svg_partial.txt"
         live = _LivePreview(out_dir, src_w, src_h)
@@ -202,12 +273,19 @@ class ImageToSVGFeature(Feature):
                               tiles_total=max_tokens or 31000, open_ended=True)
         tail, done, proc, limit, looped = [], 0, None, max_tokens, False
         try:
-            proc = subprocess.Popen(
+            if background == "cutout":
+                relief_progress.label("Cutting out the subject")
+                src = _cut_out_subject(src, out_dir / "image2svg_input.png")
+            _check_cancel()
+            _free_gpu()
+            relief_progress.label("Loading model")
+            proc = _start_worker(
                 [str(py), "-u", str(_worker_script()), "--image", str(src),
                  "--out", str(raw_path), "--max-tokens", str(max_tokens),
                  "--partial", str(partial_path)],
                 cwd=str(_REPO), env=_worker_env(), stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+            relief_progress.on_cancel(proc.kill)
             for line in proc.stdout:
                 line = line.strip()
                 if line and not line.startswith(("TOK ", "PARTIAL ")):
@@ -230,6 +308,7 @@ class ImageToSVGFeature(Feature):
                 elif line and line != "LOADED":
                     tail.append(line); tail = tail[-12:]
             proc.wait()
+            _check_cancel()
             if proc.returncode == 2:
                 raise RuntimeError(f"{_SETUP_HINT} ({' | '.join(tail[-2:])})")
             if proc.returncode == 3:
@@ -260,7 +339,7 @@ class ImageToSVGFeature(Feature):
                 params["_notice"] = notice
             common = dict(src_w=src_w, src_h=src_h, width_mm=params["width_mm"],
                           stroke_mm=params["stroke_mm"],
-                          drop_background=bool(params["remove_background"]))
+                          drop_background=background != "keep")
             arts = {}
             main = out_dir / "image2svg.svg"
             main.write_text(_svg.clean_svg(raw, style=params["style"],
@@ -272,9 +351,10 @@ class ImageToSVGFeature(Feature):
                 arts["svg_original"] = str(orig)
             return arts
         finally:
-            if proc is not None and proc.poll() is None:     # never leave the worker on the GPU
-                proc.kill()
+            if proc is not None:
+                _kill_worker(proc)                           # never leave the worker on the GPU
             relief_progress.set_preview(None)
             live.cleanup()
             partial_path.unlink(missing_ok=True)
             relief_progress.stop()
+            _RUN_LOCK.release()

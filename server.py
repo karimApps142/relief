@@ -219,6 +219,13 @@ def progress():
     return {"active": False, "engine": None, **pv}
 
 
+@app.post("/api/cancel")
+def cancel_run():
+    """Cancel button: stop the running job's GPU work where the feature supports it
+    (Vectorize kills its worker). ComfyUI jobs are stopped by /api/comfy/interrupt."""
+    return {"cancelled": relief_progress.cancel()}
+
+
 @app.get("/api/system")
 def system():
     """Real GPU/host telemetry for the System & health panel (nvidia-smi + disk)."""

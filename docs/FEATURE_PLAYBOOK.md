@@ -178,6 +178,8 @@ class MyComfyFeature(Feature):
 
 ### 4.1 Params (`features/base.py` `ParamSpec`)
 - Positional order: `name, type, default, label, min, max, step`, then keywords `choices, control, group, help, suffix, placeholder, depends_on`.
+- A choice may carry `"desc"` (`{"value", "label", "desc"}`): the UI shows one line per option under the control. Use it when the user must know what each option is for (e.g. image2svg `style`, `background`).
+- Long local work should be cancellable: register `relief_progress.on_cancel(fn)` (e.g. `proc.kill`) and/or poll `relief_progress.cancelled()`, then raise `RuntimeError("Cancelled.")`.
 - `type`: `number | bool | select | text | lora`. Default `control`: number→`slider`, bool→`switch`, select→`select`, text→`textarea`.
 - `control` values the UI renders: `slider, stepper, seg, select, switch, textarea, lora`. **Any other value renders a label with no input.**
 - `stepper` always gets a "Randomize" button: use it for seeds only.
