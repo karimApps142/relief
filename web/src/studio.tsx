@@ -36,6 +36,7 @@ export function useStudio() {
   const [error, setError] = useState('')
   const [progress, setProgress] = useState<Progress | null>(null)
   const [elapsed, setElapsed] = useState(0)
+  const [live, setLive] = useState<Progress | null>(null)   // what the box runs now, polled while idle
 
   const [comfy, setComfy] = useState<ComfyStatus | null>(null)
   const [models, setModels] = useState<ModelsStatus | null>(null)
@@ -48,6 +49,7 @@ export function useStudio() {
   const abortRef = useRef<AbortController | null>(null)
   const t0 = useRef(0)
   const runId = useRef(0)   // invalidates a superseded/cancelled in-flight run
+  const myRun = useRef('')  // token sent with our run, so the live view can tell it's ours
 
   const addToast = useCallback((tone: string, msg: string) => {
     const id = ++tid.current
@@ -86,6 +88,49 @@ export function useStudio() {
   // ---- run flow ----
   const running = runState === 'submitting' || runState === 'running'
 
+  // ---- live view: the job the box is running for another browser ----
+  const liveJob = live?.job || null
+  const watching = !running && !!liveJob && liveJob.client_run !== myRun.current
+  const view = useRef({ runState, record })
+  view.current = { runState, record }
+  const watchedJob = useRef<NonNullable<Progress['job']> | null>(null)
+
+  useEffect(() => {
+    if (running) return
+    let alive = true
+    const tick = () => getProgress().then((p) => { if (alive) setLive(p) }).catch(() => {})
+    tick()
+    const t = setInterval(tick, 1000)
+    return () => { alive = false; clearInterval(t) }
+  }, [running])
+
+  // when a watched job ends: open its result if nothing of ours is on screen, else say so
+  useEffect(() => {
+    const prev = watchedJob.current
+    watchedJob.current = watching ? liveJob : null
+    if (!prev || (watching && liveJob?.id === prev.id)) return
+    getJobs().then((js) => {
+      setJobs(js); refreshSystem()
+      const rec = js.find((r) => r.job === prev.id)
+      if (!rec) { addToast('info', `${prev.name} stopped on the box (failed or cancelled).`); return }
+      if (view.current.runState === 'idle' && !view.current.record) {
+        setActiveId(rec.feature); setRecord({ ...rec, input: prev.input }); setRunState('result')
+        addToast('success', `${prev.name} finished on the box · ${fmtDur(rec.meta.duration_s)}`)
+      } else {
+        addToast('success', `${prev.name} finished on the box. It's in History.`)
+      }
+    }).catch(() => {})
+  }, [watching, liveJob?.id])
+
+  const watch = useCallback(() => { setRecord(null); setError(''); setRunState('idle') }, [])
+  const watchCancel = useCallback(() => {
+    if (!liveJob) return
+    const who = liveJob.from === 'the box' ? 'at the box' : `from ${liveJob.from}`
+    if (!window.confirm(`Stop ${liveJob.name}? It was started ${who}.`)) return
+    cancelRun().catch(() => {}); comfyInterrupt().catch(() => {})
+    addToast('info', `Stopping ${liveJob.name}…`)
+  }, [liveJob, addToast])
+
   useEffect(() => {
     if (!running) return
     let alive = true
@@ -109,13 +154,14 @@ export function useStudio() {
     if (f.needs_image && !files[f.id]) return
     if (f.needs_image2 && !files2[f.id]) return
     const myId = ++runId.current
+    myRun.current = Math.random().toString(36).slice(2) + Date.now().toString(36)
     t0.current = performance.now()
     setError(''); setRecord(null); setProgress(null); setElapsed(0); setRunState('submitting')
     // fallback so fast jobs (no progress.active tick) still flip to 'running'
     setTimeout(() => { if (runId.current === myId) setRunState((s) => (s === 'submitting' ? 'running' : s)) }, 700)
     const ac = new AbortController(); abortRef.current = ac
     try {
-      const rec = await runFeature(f.id, files[f.id] || null, values[f.id] || {}, ac.signal, files2[f.id] || null)
+      const rec = await runFeature(f.id, files[f.id] || null, values[f.id] || {}, ac.signal, files2[f.id] || null, myRun.current)
       if (runId.current !== myId) return        // cancelled/superseded → drop this result
       setRecord(rec); setRunState('result')
       addToast('success', `${f.name} complete · ${fmtDur(rec.meta.duration_s)}`)
@@ -181,7 +227,7 @@ export function useStudio() {
     file: files[activeId] || null, preview: previews[activeId] || '',
     file2: files2[activeId] || null, preview2: previews2[activeId] || '',
     advancedOpen, setAdvancedOpen, historyOpen, setHistoryOpen, sysOpen, setSysOpen,
-    runState, record, error, progress, elapsed, running,
+    runState, record, error, progress, elapsed, running, live, watching, watch, watchCancel,
     comfy, models, system, jobs, toasts, bootErr,
     selectFeature, setVal, onUpload, onUpload2, generate, cancel, downloadWeights, doComfy, rerun, addToast,
   }

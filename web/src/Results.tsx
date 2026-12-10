@@ -3,6 +3,7 @@ import type { Studio } from './studio'
 import { Button } from './ds'
 import { Icon } from './icons'
 import { fmtDur } from './api'
+import type { Progress, LiveJob } from './api'
 
 const eyebrow: React.CSSProperties = { font: '600 11px var(--hf-font-sans)', letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--hf-text-tertiary)' }
 
@@ -166,7 +167,102 @@ function FullscreenCompare({ before, after, onClose }: { before: string; after: 
   )
 }
 
-export default function Results({ s }: { s: Studio }) {
+// The live progress of a run: your own, or (watching) the job the box is running for
+// another browser. `header` sits above it (the "Live on the box" banner).
+function RunView({ p, elapsed, runState, fid, engine, onCancel, header }: {
+  p: Progress | null; elapsed: number; runState: string; fid: string; engine: string
+  onCancel: () => void; header?: React.ReactNode
+}) {
+  const phases = p?.phases || []
+  const idx = p?.phase_idx ?? 0
+  const isComfy = p?.engine === 'comfy'
+  // Prefer the backend's cumulative percent (smooth single fill across all tiles/passes);
+  // fall back to the current run's value/max only if an older backend omits it.
+  const percent = p?.percent ?? (isComfy ? Math.round((((p?.value || 0) / (p?.max || 8)) * 100)) : 0)
+  // ETA from real progress: time_left ≈ elapsed × (100−pct)/pct. Hold off until there's a
+  // little signal (pct>3, >4 s) so the first estimate isn't wild.
+  // open-ended runs (e.g. Vectorize: tiles = tokens, total = budget) have no honest ETA
+  const openEnded = !isComfy && !!p?.open_ended
+  const eta = !openEnded && percent > 3 && percent < 100 && elapsed > 4
+    ? Math.round((elapsed * (100 - percent)) / percent) : 0
+  const phaseLabel = phases[idx] || p?.node || (runState === 'submitting' ? 'Submitting' : 'Preparing…')
+  const tilesStat = (p?.tiles_total ?? 0) > 0 ? `${p?.tiles_done ?? 0} / ${p?.tiles_total}` : '—'
+  const bigText = openEnded ? `${(p?.tiles_done ?? 0).toLocaleString()}` : `${percent}%`
+  const stats = openEnded
+    ? [{ k: 'Phase', v: phaseLabel }, { k: 'Tokens', v: `${(p?.tiles_done ?? 0).toLocaleString()} of ≤${(p?.tiles_total ?? 0).toLocaleString()}` }, { k: 'Elapsed', v: fmtDur(elapsed) }]
+    : isComfy
+    ? [{ k: 'Time left', v: eta ? `~${fmtDur(eta)}` : 'estimating…' }, { k: 'Node', v: p?.node || '—' }, { k: 'Elapsed', v: fmtDur(elapsed) }]
+    : [{ k: 'Phase', v: phaseLabel }, { k: 'Tiles', v: tilesStat }, { k: 'Elapsed', v: fmtDur(elapsed) }]
+  return (
+    <div style={{ maxWidth: 540, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 24, paddingTop: 14, animation: 'rs-rise .3s var(--hf-ease-out)' }}>
+      {header}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <span style={{ width: 8, height: 8, borderRadius: 99, background: 'var(--hf-live)', animation: 'rs-pulse 1.6s var(--hf-ease-out) infinite' }} />
+        <strong style={{ fontSize: 15 }}>{phaseLabel}</strong>
+        <span style={{ marginLeft: 'auto', font: '500 12px var(--hf-font-mono)', color: 'var(--hf-text-secondary)' }}>{fmtDur(elapsed)}{eta ? <span style={{ color: 'var(--hf-text-tertiary)' }}>{`  ·  ~${fmtDur(eta)} left`}</span> : ''}</span>
+      </div>
+
+      {phases.length > 0 && (
+        <>
+          <div style={{ display: 'flex', alignItems: 'center' }}>
+            {phases.map((_, i) => {
+              const done = i < idx, active = i === idx, last = i === phases.length - 1
+              return (
+                <div key={i} style={{ display: 'flex', alignItems: 'center', flex: last ? '0 0 auto' : '1 1 auto' }}>
+                  <span style={{ width: 22, height: 22, flexShrink: 0, borderRadius: 99, display: 'flex', alignItems: 'center', justifyContent: 'center', background: done ? 'var(--hf-accent)' : active ? 'var(--hf-white)' : 'var(--hf-surface-2)', color: done ? 'var(--hf-accent-fg)' : active ? 'var(--hf-text-inverse)' : 'var(--hf-text-tertiary)', border: `1px solid ${done || active ? 'transparent' : 'var(--hf-border)'}` }}>
+                    {done ? <Icon name="check" size={11} sw={3} /> : <span style={{ width: 6, height: 6, borderRadius: 99, background: 'currentColor' }} />}
+                  </span>
+                  {!last && <span style={{ flex: 1, height: 2, margin: '0 4px', borderRadius: 2, background: done ? 'var(--hf-accent)' : 'var(--hf-fill-strong)' }} />}
+                </div>
+              )
+            })}
+          </div>
+          <div style={{ font: '600 13px var(--hf-font-sans)', color: 'var(--hf-text-primary)', marginTop: -12 }}>{phaseLabel}</div>
+        </>
+      )}
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+          <span style={{ font: '700 30px var(--hf-font-sans)', letterSpacing: '-.02em' }}>{bigText}{openEnded && <span style={{ font: '500 13px var(--hf-font-sans)', color: 'var(--hf-text-tertiary)' }}> tokens</span>}</span>
+          <span style={{ font: '500 12px var(--hf-font-mono)', color: 'var(--hf-text-tertiary)' }}>{eta ? `~${fmtDur(eta)} left` : (openEnded ? 'runs until the design is finished' : isComfy ? 'working…' : phaseLabel)}</span>
+        </div>
+        <div style={{ position: 'relative', height: 8, borderRadius: 99, background: 'var(--hf-fill-strong)', overflow: 'hidden' }}>
+          <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 99, width: `${percent}%`, background: 'var(--hf-white)', transition: 'width .2s linear' }} />
+          <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: '40%', background: 'linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent)', animation: 'rs-shimmer 1.3s linear infinite' }} />
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 10 }}>
+        {stats.map((st) => (
+          <div key={st.k} style={{ border: '1px solid var(--hf-border)', borderRadius: 12, background: 'var(--hf-surface-1)', padding: '12px 13px', display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <span style={{ font: '500 11px var(--hf-font-sans)', color: 'var(--hf-text-tertiary)' }}>{st.k}</span>
+            <span style={{ font: '600 16px var(--hf-font-mono)', color: 'var(--hf-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{st.v}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* mid-run intermediate (2.5D-Relief depth map, Vectorize live SVG) — real progress the user can see */}
+      {p?.preview && (
+        <div style={{ border: '1px solid var(--hf-border)', borderRadius: 16, overflow: 'hidden', background: 'var(--hf-surface-1)', boxShadow: 'var(--hf-sheen-top)' }}>
+          <div style={{ background: 'var(--hf-surface-inset)', maxHeight: 340, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <img src={p.preview} style={{ maxWidth: '100%', maxHeight: 340, objectFit: 'contain', display: 'block' }} />
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderTop: '1px solid var(--hf-border-subtle)' }}>
+            <span style={{ width: 7, height: 7, borderRadius: 99, background: 'var(--hf-live)', animation: 'rs-pulse 1.6s var(--hf-ease-out) infinite' }} />
+            <span style={{ font: '600 12px var(--hf-font-sans)', color: 'var(--hf-text-secondary)' }}>{p.preview_label || 'Depth map ready — generating the AI relief…'}</span>
+          </div>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <span style={{ font: '400 11.5px var(--hf-font-mono)', color: 'var(--hf-text-tertiary)' }}>{fid} · {p?.engine || engine}</span>
+        <button onClick={onCancel} style={{ height: 34, padding: '0 14px', borderRadius: 10, border: '1px solid var(--hf-danger)', background: 'var(--hf-danger-dim)', color: 'var(--hf-danger)', font: '600 13px var(--hf-font-sans)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}><Icon name="x" size={14} sw={2.4} />Cancel</button>
+      </div>
+    </div>
+  )
+}
+
+function ResultsBody({ s }: { s: Studio }) {
   const f = s.active
   const p = s.progress
   const [zoom, setZoom] = useState(false)
@@ -190,94 +286,7 @@ export default function Results({ s }: { s: Studio }) {
   }
 
   // ---- running ----
-  if (s.running) {
-    const phases = p?.phases || []
-    const idx = p?.phase_idx ?? 0
-    const isComfy = p?.engine === 'comfy'
-    // Prefer the backend's cumulative percent (smooth single fill across all tiles/passes);
-    // fall back to the current run's value/max only if an older backend omits it.
-    const percent = p?.percent ?? (isComfy ? Math.round((((p?.value || 0) / (p?.max || 8)) * 100)) : 0)
-    // ETA from real progress: time_left ≈ elapsed × (100−pct)/pct. Hold off until there's a
-    // little signal (pct>3, >4 s) so the first estimate isn't wild.
-    // open-ended runs (e.g. Vectorize: tiles = tokens, total = budget) have no honest ETA
-    const openEnded = !isComfy && !!p?.open_ended
-    const eta = !openEnded && percent > 3 && percent < 100 && s.elapsed > 4
-      ? Math.round((s.elapsed * (100 - percent)) / percent) : 0
-    const phaseLabel = phases[idx] || p?.node || (s.runState === 'submitting' ? 'Submitting' : 'Preparing…')
-    const tilesStat = (p?.tiles_total ?? 0) > 0 ? `${p?.tiles_done ?? 0} / ${p?.tiles_total}` : '—'
-    const bigText = openEnded ? `${(p?.tiles_done ?? 0).toLocaleString()}` : `${percent}%`
-    const stats = openEnded
-      ? [{ k: 'Phase', v: phaseLabel }, { k: 'Tokens', v: `${(p?.tiles_done ?? 0).toLocaleString()} of ≤${(p?.tiles_total ?? 0).toLocaleString()}` }, { k: 'Elapsed', v: fmtDur(s.elapsed) }]
-      : isComfy
-      ? [{ k: 'Time left', v: eta ? `~${fmtDur(eta)}` : 'estimating…' }, { k: 'Node', v: p?.node || '—' }, { k: 'Elapsed', v: fmtDur(s.elapsed) }]
-      : [{ k: 'Phase', v: phaseLabel }, { k: 'Tiles', v: tilesStat }, { k: 'Elapsed', v: fmtDur(s.elapsed) }]
-    return (
-      <div style={{ maxWidth: 540, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 24, paddingTop: 14, animation: 'rs-rise .3s var(--hf-ease-out)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ width: 8, height: 8, borderRadius: 99, background: 'var(--hf-live)', animation: 'rs-pulse 1.6s var(--hf-ease-out) infinite' }} />
-          <strong style={{ fontSize: 15 }}>{phaseLabel}</strong>
-          <span style={{ marginLeft: 'auto', font: '500 12px var(--hf-font-mono)', color: 'var(--hf-text-secondary)' }}>{fmtDur(s.elapsed)}{eta ? <span style={{ color: 'var(--hf-text-tertiary)' }}>{`  ·  ~${fmtDur(eta)} left`}</span> : ''}</span>
-        </div>
-
-        {phases.length > 0 && (
-          <>
-            <div style={{ display: 'flex', alignItems: 'center' }}>
-              {phases.map((_, i) => {
-                const done = i < idx, active = i === idx, last = i === phases.length - 1
-                return (
-                  <div key={i} style={{ display: 'flex', alignItems: 'center', flex: last ? '0 0 auto' : '1 1 auto' }}>
-                    <span style={{ width: 22, height: 22, flexShrink: 0, borderRadius: 99, display: 'flex', alignItems: 'center', justifyContent: 'center', background: done ? 'var(--hf-accent)' : active ? 'var(--hf-white)' : 'var(--hf-surface-2)', color: done ? 'var(--hf-accent-fg)' : active ? 'var(--hf-text-inverse)' : 'var(--hf-text-tertiary)', border: `1px solid ${done || active ? 'transparent' : 'var(--hf-border)'}` }}>
-                      {done ? <Icon name="check" size={11} sw={3} /> : <span style={{ width: 6, height: 6, borderRadius: 99, background: 'currentColor' }} />}
-                    </span>
-                    {!last && <span style={{ flex: 1, height: 2, margin: '0 4px', borderRadius: 2, background: done ? 'var(--hf-accent)' : 'var(--hf-fill-strong)' }} />}
-                  </div>
-                )
-              })}
-            </div>
-            <div style={{ font: '600 13px var(--hf-font-sans)', color: 'var(--hf-text-primary)', marginTop: -12 }}>{phaseLabel}</div>
-          </>
-        )}
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
-            <span style={{ font: '700 30px var(--hf-font-sans)', letterSpacing: '-.02em' }}>{bigText}{openEnded && <span style={{ font: '500 13px var(--hf-font-sans)', color: 'var(--hf-text-tertiary)' }}> tokens</span>}</span>
-            <span style={{ font: '500 12px var(--hf-font-mono)', color: 'var(--hf-text-tertiary)' }}>{eta ? `~${fmtDur(eta)} left` : (openEnded ? 'runs until the design is finished' : isComfy ? 'working…' : phaseLabel)}</span>
-          </div>
-          <div style={{ position: 'relative', height: 8, borderRadius: 99, background: 'var(--hf-fill-strong)', overflow: 'hidden' }}>
-            <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 99, width: `${percent}%`, background: 'var(--hf-white)', transition: 'width .2s linear' }} />
-            <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: '40%', background: 'linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent)', animation: 'rs-shimmer 1.3s linear infinite' }} />
-          </div>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 10 }}>
-          {stats.map((st) => (
-            <div key={st.k} style={{ border: '1px solid var(--hf-border)', borderRadius: 12, background: 'var(--hf-surface-1)', padding: '12px 13px', display: 'flex', flexDirection: 'column', gap: 5 }}>
-              <span style={{ font: '500 11px var(--hf-font-sans)', color: 'var(--hf-text-tertiary)' }}>{st.k}</span>
-              <span style={{ font: '600 16px var(--hf-font-mono)', color: 'var(--hf-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{st.v}</span>
-            </div>
-          ))}
-        </div>
-
-        {/* mid-run intermediate (2.5D-Relief depth map, Vectorize live SVG) — real progress the user can see */}
-        {p?.preview && (
-          <div style={{ border: '1px solid var(--hf-border)', borderRadius: 16, overflow: 'hidden', background: 'var(--hf-surface-1)', boxShadow: 'var(--hf-sheen-top)' }}>
-            <div style={{ background: 'var(--hf-surface-inset)', maxHeight: 340, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <img src={p.preview} style={{ maxWidth: '100%', maxHeight: 340, objectFit: 'contain', display: 'block' }} />
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderTop: '1px solid var(--hf-border-subtle)' }}>
-              <span style={{ width: 7, height: 7, borderRadius: 99, background: 'var(--hf-live)', animation: 'rs-pulse 1.6s var(--hf-ease-out) infinite' }} />
-              <span style={{ font: '600 12px var(--hf-font-sans)', color: 'var(--hf-text-secondary)' }}>{p.preview_label || 'Depth map ready — generating the AI relief…'}</span>
-            </div>
-          </div>
-        )}
-
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-          <span style={{ font: '400 11.5px var(--hf-font-mono)', color: 'var(--hf-text-tertiary)' }}>{f.id} · {p?.engine || f.engine}</span>
-          <button onClick={s.cancel} style={{ height: 34, padding: '0 14px', borderRadius: 10, border: '1px solid var(--hf-danger)', background: 'var(--hf-danger-dim)', color: 'var(--hf-danger)', font: '600 13px var(--hf-font-sans)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}><Icon name="x" size={14} sw={2.4} />Cancel</button>
-        </div>
-      </div>
-    )
-  }
+  if (s.running) return <RunView p={p} elapsed={s.elapsed} runState={s.runState} fid={f.id} engine={f.engine} onCancel={s.cancel} />
 
   // ---- error ----
   if (s.runState === 'error') {
@@ -305,7 +314,9 @@ export default function Results({ s }: { s: Studio }) {
   const grid = (f.id === 'relief' || f.id === 'depthmap' || f.id === 'relief_ai') ? 'repeat(2, minmax(0,1fr))' : 'minmax(0, 520px)'
   // Upscalers compare against the source: swap the plain image card for a before/after wipe
   // when we still hold the uploaded input (a fresh run; not a re-opened history item).
-  const compareArt = (f.id === 'upscale' || f.id === 'clarity' || f.id === 'img2img' || f.id === 'image_edit' || f.id === 'room_mockup' || f.id === 'apply_texture') && s.preview
+  // "before" = this browser's upload, or the input of a job watched from another browser
+  const before = rec.input !== undefined ? rec.input : s.preview
+  const compareArt = (f.id === 'upscale' || f.id === 'clarity' || f.id === 'img2img' || f.id === 'image_edit' || f.id === 'room_mockup' || f.id === 'apply_texture') && before
     ? arts.find(([, url]) => kindOf(url) === 'image') : null
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18, animation: 'rs-rise .3s var(--hf-ease-out)' }}>
@@ -319,7 +330,7 @@ export default function Results({ s }: { s: Studio }) {
 
       <div style={{ display: 'grid', gridTemplateColumns: grid, gap: 14, alignItems: 'start' }}>
         {compareArt
-          ? <BeforeAfter before={s.preview} after={compareArt[1]} onExpand={() => setZoom(true)} />
+          ? <BeforeAfter before={before} after={compareArt[1]} onExpand={() => setZoom(true)} />
           : arts.map(([name, url]) => <ArtifactCard key={name} name={name} url={url} />)}
       </div>
 
@@ -330,8 +341,8 @@ export default function Results({ s }: { s: Studio }) {
         </div>
       )}
 
-      {zoom && compareArt && s.preview && (
-        <FullscreenCompare before={s.preview} after={compareArt[1]} onClose={() => setZoom(false)} />
+      {zoom && compareArt && before && (
+        <FullscreenCompare before={before} after={compareArt[1]} onClose={() => setZoom(false)} />
       )}
 
       <div style={{ border: '1px solid var(--hf-border)', borderRadius: 14, background: 'var(--hf-surface-1)', padding: '15px 17px' }}>
@@ -347,4 +358,38 @@ export default function Results({ s }: { s: Studio }) {
       </div>
     </div>
   )
+}
+
+function LiveBanner({ job, compact, onWatch }: { job: LiveJob; compact?: boolean; onWatch?: () => void }) {
+  const who = job.from === 'the box' ? 'at the box' : `from ${job.from}`
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderRadius: 14, border: '1px solid var(--hf-border)', background: 'var(--hf-surface-1)', boxShadow: 'var(--hf-sheen-top)', ...(compact ? { maxWidth: 820, margin: '0 auto 18px' } : {}) }}>
+      {job.input && <img src={job.input} style={{ width: 40, height: 40, borderRadius: 9, objectFit: 'cover', flexShrink: 0, border: '1px solid var(--hf-border)' }} />}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 7, font: '600 13px var(--hf-font-sans)', color: 'var(--hf-text-primary)' }}>
+          <span style={{ width: 7, height: 7, borderRadius: 99, background: 'var(--hf-live)', animation: 'rs-pulse 1.6s var(--hf-ease-out) infinite' }} />
+          Live on the box · {job.name}
+        </span>
+        <span style={{ font: '400 12px var(--hf-font-sans)', color: 'var(--hf-text-tertiary)' }}>
+          Started {who} · running {fmtDur(job.elapsed_s)}. New runs wait until it finishes.
+        </span>
+      </div>
+      {onWatch && <span style={{ marginLeft: 'auto', flexShrink: 0 }}><Button variant="secondary" size="sm" onClick={onWatch}>Watch</Button></span>}
+    </div>
+  )
+}
+
+// Results pane. While the box runs a job started elsewhere (another browser, or this one
+// before a reload), show it live: full view when nothing of yours is on screen, otherwise
+// a strip above your result with a Watch button.
+export default function Results({ s }: { s: Studio }) {
+  const job = s.watching ? s.live?.job : null
+  if (job && s.runState === 'idle') {
+    return <RunView p={s.live} elapsed={job.elapsed_s} runState="running" fid={job.feature} engine={job.engine}
+      onCancel={s.watchCancel} header={<LiveBanner job={job} />} />
+  }
+  if (job && (s.runState === 'result' || s.runState === 'error')) {
+    return <><LiveBanner job={job} compact onWatch={s.watch} /><ResultsBody s={s} /></>
+  }
+  return <ResultsBody s={s} />
 }

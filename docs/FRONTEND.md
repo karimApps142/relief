@@ -27,11 +27,11 @@ Vite + React 18 + TypeScript. No router, no state library, no UI kit. Light them
 2. Rail: one button per feature (`featureIcon(f.icon)`, tooltip `f.name`), then Chat, VRAM bar, System.
 3. Main: Chat if `section==='chat'`; `ComfyWizard` if `active.engine==='comfy' && !comfyReady`; otherwise `Controls` | `LiteBanner + Results`.
 4. Per-feature state (`values`, `files`, `previews`, `files2`, `previews2`) is keyed by feature id, so uploads survive tab switches.
-5. Generate → `runFeature(id, file, params, signal, file2)` → multipart `file`, `file2`, `params` (JSON).
+5. Generate → `runFeature(id, file, params, signal, file2, clientRun)` → multipart `file`, `file2`, `params` (JSON), `client_run` (a random token per run, so this browser recognises its own job in the live view). HTTP 409 = box busy (shown as a run error).
 
 ### Run state machine (`useStudio`)
 - `idle → submitting → running → result | error`. `running` starts on the first `progress.active` or after 700 ms.
-- Polls: `/api/progress` every 400 ms and elapsed every 100 ms **only while running**; comfy/models/system status every 2.8 s **always** (also in Chat). Jobs list only at boot and after a successful run.
+- Polls: `/api/progress` every 400 ms and elapsed every 100 ms while running; **every 1 s while not running** into `live` (the box's current job, any browser's); comfy/models/system status every 2.8 s **always** (also in Chat). Jobs list only at boot and after a successful run.
 - Cancel: aborts the fetch, calls `comfyInterrupt()` and `cancelRun()` (`POST /api/cancel`) unconditionally, drops the late result. Local jobs stop only if the feature registered a cancel hook (Vectorize does).
 
 ## 3. How a schema becomes controls (`Controls.tsx`)
@@ -66,6 +66,7 @@ To add a new control type: extend the `control` union in `api.ts` `ParamSpec`, a
 - **Meta rows**: Duration, Dimensions, File size, Seed, Model. `meta.params` is not shown. `meta.notice` (from `params["_notice"]`) shows as a warning banner.
 - **Open-ended progress** (`p.open_ended`, e.g. Vectorize's token budget): shows the token count and "runs until the design is finished" instead of % and ETA.
 - **History**: clicking a job only re-applies its params to the feature (no reopening of old artifacts).
+- **Live on the box** (`watching` = not running here and `live.job` exists and isn't this browser's `client_run`): idle pane → full `RunView` of that job with a `LiveBanner` (feature, who started it, elapsed, input thumbnail); result/error on screen → compact banner with **Watch**. Cancel there asks for confirmation, then `cancelRun()` + `comfyInterrupt()`. Generate shows **Box busy** (disabled). When the job ends: if the pane was idle, its record opens (switching to its feature; `record.input` = its input so compare doesn't use this browser's upload), else a toast; no record → "stopped (failed or cancelled)" toast.
 
 ## 5. Every place a feature id is hardcoded
 

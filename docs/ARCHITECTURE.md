@@ -175,7 +175,7 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 | GET | `/api/health` | `server.py` (unused by UI) |
 | GET | `/api/features` | `list_features` → schemas |
 | POST | `/api/features/{fid}/run` | `run_feature`; multipart `file`, `file2`, `params`; 500 → `{job, error}` |
-| GET | `/api/progress` | `progress`; `engine` comfy/local, `preview` |
+| GET | `/api/progress` | `progress`; `engine` comfy/local, `preview`, `job` (the running job for every browser, or null) |
 | POST | `/api/cancel` | `cancel_run`; `relief_progress.cancel()` (runs registered hooks, e.g. Vectorize kills its worker) |
 | GET | `/api/system` | `system` |
 | GET | `/api/jobs?limit=24` | `list_jobs` |
@@ -264,7 +264,7 @@ Backend: **geo** CPU/numpy · **local** in-process torch/CPU models · **comfy**
 | Access | localhost | Tailscale `100.86.189.84:8000` (per `start.bat`) |
 
 - **Docker:** `Dockerfile` (`nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04`) runs `service:app`: legacy `/relief` only, no `/api/*`, no UI, no ComfyUI. Sets `RELIEF_BACKEND=auto`. Build status **unclear**.
-- **Env:** `RELIEF_BACKEND` (lite), `RELIEF_OUT_ROOT` (server `data/jobs`; service `data/relief_jobs`), `COMFYUI_DIR` (`<repo-parent>/ComfyUI`), `COMFYUI_URL` (127.0.0.1:8188, host:port), `COMFYUI_VRAM` (`lowvram`), LLM vars (§4.8), `HY3D_WORKFLOW_API`, `RELIEF_API` (Vite dev), `SVG_PYTHON` (default `svg/env/.venv` python).
+- **Env:** `RELIEF_BACKEND` (lite), `RELIEF_OUT_ROOT` (server `data/jobs`; service `data/relief_jobs`), `COMFYUI_DIR` (`<repo-parent>/ComfyUI`), `COMFYUI_URL` (127.0.0.1:8188, host:port), `COMFYUI_VRAM` (`lowvram`), LLM vars (§4.8), `HY3D_WORKFLOW_API`, `RELIEF_API` (Vite dev), `SVG_PYTHON` (default `svg/env/.venv` python), `RELIEF_LOG_FILE` (`data/server.log`).
 - **Ports:** API 8000, Gradio 7860, ComfyUI 8188, llama-server 8899, Vite 5173.
 
 ## 9. Testing

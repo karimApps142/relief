@@ -59,6 +59,7 @@ export type RunRecord = {
   artifacts: Record<string, string>
   thumb: string | null
   meta: RunMeta
+  input?: string | null   // set on a job watched from another browser: its input image (for compare)
 }
 
 export type Progress = {
@@ -79,6 +80,21 @@ export type Progress = {
   elapsed?: number
   preview?: string | null   // mid-run intermediate image (e.g. the 2.5D-Relief depth map, live SVG)
   preview_label?: string | null   // caption for that preview (null → default relief_ai caption)
+  job?: LiveJob | null   // the job the box is running now (any browser's), null when idle
+}
+
+// The one job the server is running (one GPU), as /api/progress reports it to every browser.
+export type LiveJob = {
+  id: string
+  feature: string
+  name: string
+  icon: string
+  engine: string
+  started_at: number
+  elapsed_s: number
+  from: string          // 'the box' or the client's IP (e.g. the Mac over Tailscale)
+  client_run: string    // the starting browser's run token (lets it ignore its own job)
+  input: string | null  // URL of the input image, when it is one
 }
 
 export type SystemInfo = {
@@ -296,8 +312,10 @@ export async function runFeature(
   params: Record<string, any>,
   signal?: AbortSignal,
   file2?: File | null,
+  clientRun?: string,
 ): Promise<RunRecord> {
   const fd = new FormData()
+  if (clientRun) fd.append('client_run', clientRun)
   if (file) fd.append('file', file)
   if (file2) fd.append('file2', file2)
   fd.append('params', JSON.stringify(params))

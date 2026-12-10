@@ -539,9 +539,10 @@ export default function Controls({ s }: { s: Studio }) {
           </Button>
         ) : (
           <Button variant="primary" size="lg" block
-            disabled={((f.needs_image || f.needs_mesh) && !s.file) || (f.needs_image2 && !s.file2)} onClick={s.generate}>Generate</Button>
+            disabled={s.watching || ((f.needs_image || f.needs_mesh) && !s.file) || (f.needs_image2 && !s.file2)} onClick={s.generate}>{s.watching ? 'Box busy' : 'Generate'}</Button>
         )}
-        {!s.running && (((f.needs_image || f.needs_mesh) && !s.file) || (f.needs_image2 && !s.file2)) && <span style={{ fontSize: 11, color: 'var(--hf-text-tertiary)', textAlign: 'center' }}>Upload {f.needs_image2 ? 'both images' : `a ${f.needs_mesh ? '3D model' : 'image'}`} first.</span>}
+        {s.watching && <span style={{ fontSize: 11, color: 'var(--hf-text-tertiary)', textAlign: 'center' }}>{s.live?.job?.name} is running on the box. Generate unlocks when it finishes.</span>}
+        {!s.running && !s.watching && (((f.needs_image || f.needs_mesh) && !s.file) || (f.needs_image2 && !s.file2)) && <span style={{ fontSize: 11, color: 'var(--hf-text-tertiary)', textAlign: 'center' }}>Upload {f.needs_image2 ? 'both images' : `a ${f.needs_mesh ? '3D model' : 'image'}`} first.</span>}
       </div>
     </section>
   )

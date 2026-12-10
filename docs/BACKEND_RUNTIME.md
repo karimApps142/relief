@@ -5,9 +5,9 @@ What happens at runtime around a feature: the job flow, GPU memory, progress, li
 ## 1. Job flow: `server.run_feature` (`POST /api/features/{fid}/run`)
 
 1. `REGISTRY.get(fid)`. Unknown → 404. `json.loads(params)` failure → 400.
-2. `job = uuid4().hex[:12]`, `out_dir = OUT_ROOT/job` (a `Path`).
+2. **Busy guard:** if `server._CURRENT` is set (a job is running), HTTP 409 `{error: "The box is busy: <name> has been running for …"}`. Otherwise `job = uuid4().hex[:12]` and `_CURRENT = {id, feature, name, icon, engine, started_at, from, client_run, input}` (check-and-set with no `await` between: atomic). `from` = `"the box"` for localhost, else the client IP. `client_run` = the browser's run token (form field). Cleared in `finally`. The rest runs in `_run_job`; `out_dir = OUT_ROOT/job` (a `Path`).
 3. Uploads (read fully into memory):
-   - `file` → `input_<safe name>`, stored at `inputs[feat.inputs[0]]` (or `"image"` if `inputs` is empty), plus `inputs.setdefault("image", path)`.
+   - `file` → `input_<safe name>`, stored at `inputs[feat.inputs[0]]` (or `"image"` if `inputs` is empty), plus `inputs.setdefault("image", path)`. If it is an image, `_CURRENT["input"]` = its URL (shown in other browsers' live view).
    - `file2` → `input2_<safe name>`, always `inputs["image2"]`.
 4. `coerced = feat.coerce(raw)`: **outside the try block**. A bad value gives a plain-text 500 and leaves an orphan job folder.
 5. `relief_progress.set_preview(None)`.
@@ -15,14 +15,18 @@ What happens at runtime around a feature: the job flow, GPU memory, progress, li
    - `needs_comfy`: `_free_relief_vram()` (`models.unload_all()`), `set_resident("image", label)`, `comfy_manager.ensure_running()` (never raises, can block up to 60 s, may return while ComfyUI is still warming).
    - otherwise: `set_resident("relief", label)`. **Nothing is freed.**
    - `feat.run(inputs, coerced, out_dir)`.
-7. Exception → `traceback.print_exc()`, HTTP 500 `{job, error: "<Type>: <msg>  ·  <last File line>"}`. No `job.json`.
+7. Exception → `traceback.print_exc()` (just a `[job] cancelled` line for `RuntimeError("Cancelled.")`), HTTP 500 `{job, error: "<Type>: <msg>  ·  <last File line>"}`. No `job.json`.
 8. Success:
    - `artifacts = {k: "/api/jobs/<job>/<basename>"}`. Only the basename: files in subfolders 404.
    - `_build_meta`: `dimensions` from `heightmap`, else `image`, else first png/jpg/webp; `file_size` sum (duplicate paths counted twice); `model` = `_model_label`; `seed` = `coerced["seed"]`; `params` = `coerced`.
    - `thumb` = `heightmap` URL, else `image`, else first image URL.
    - `job.json` = `{job, feature, name, icon, engine, created_at, duration_s, artifacts, thumb, meta}`.
 
-**No lock:** two requests run concurrently and share VRAM, progress state and `pipeline._RAW_CACHE`.
+**One job at a time:** the busy guard refuses a second feature run while one is going (they would share VRAM, progress state and `pipeline._RAW_CACHE`). Chat (`/api/llm/*`) and ComfyUI setup routes are not guarded.
+
+**Every browser sees the running job:** `/api/progress` always carries `job` (`_job_info()`: `_CURRENT` + `elapsed_s`, or null). The UI shows it as "Live on the box".
+
+**Log lines:** `[job] start|done|failed|cancelled …` around each run; see the log file in §8.
 
 ### `_model_label` (only server edit a feature needs)
 Branches by `feat.id`: `text2speech` (stale Chatterbox/Parler names), `upscale` (model_name), `clarity` (checkpoint), Qwen-Edit family; **comfy fallback "Krea-2-Turbo <quant>"** (wrong for relight, portrait, image3d); local fallback `_DEPTH_LABEL[depth_model]` (empty for cutout, face_restore, mesh_relief). `engine` picks the label; `needs_comfy` picks the VRAM path: keep them consistent.
@@ -121,6 +125,7 @@ get(); preview_url()
 |---|---|---|
 | `RELIEF_BACKEND` | `lite` | `backends.get_backend` (ignored when callers pass `"auto"`) |
 | `RELIEF_OUT_ROOT` | `data/jobs` (server), `data/relief_jobs` (service); relative to cwd | job dirs |
+| `RELIEF_LOG_FILE` | `data/server.log`; `""` turns it off | copy of everything printed to the server window (stdout/stderr tee + `uvicorn.error`, no access log), time-stamped, rotated to `.1` at 5 MB on start. Follow over SSH: `powershell -NoProfile -Command "Get-Content F:\relief\data\server.log -Wait -Tail 40"` |
 | `COMFYUI_DIR` | `<repo-parent>/ComfyUI` | `comfy_manager` |
 | `COMFYUI_URL` | `127.0.0.1:8188` | `comfy_manager`, `_comfy.ComfyUIClient` (read separately) |
 | `COMFYUI_VRAM` | `lowvram` (`novram/normalvram/highvram`) | `comfy_manager.start` |

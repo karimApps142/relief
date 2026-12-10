@@ -12,9 +12,12 @@ Run: uvicorn server:app --host 0.0.0.0 --port 8000
 """
 import os
 import re
+import sys
 import json
 import time
 import uuid
+import logging
+import threading
 from pathlib import Path
 
 
@@ -25,7 +28,7 @@ def _safe_name(name):
     base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).strip(" .")
     return (base or "upload")[:120]
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Body
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Body, Request
 from fastapi.responses import JSONResponse, FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -46,6 +49,103 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
                    allow_headers=["*"])
 OUT_ROOT = Path(os.environ.get("RELIEF_OUT_ROOT", "data/jobs"))
 OUT_ROOT.mkdir(parents=True, exist_ok=True)
+
+
+# ---- server log file -------------------------------------------------------------
+# Everything printed to the server window also goes to data/server.log (time-stamped),
+# so it can be followed over SSH:
+#   powershell -NoProfile -Command "Get-Content F:\relief\data\server.log -Wait -Tail 40"
+# Rotated to server.log.1 at 5 MB on start. RELIEF_LOG_FILE="" turns it off.
+class _LogFile:
+    def __init__(self, path):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > 5 * 2**20:
+            path.replace(path.with_name(path.name + ".1"))
+        self.f = open(path, "a", encoding="utf-8", errors="replace")
+        self.bol, self.lock = True, threading.Lock()
+
+    def __call__(self, text):
+        with self.lock:
+            out = []
+            for part in str(text).splitlines(keepends=True):
+                if self.bol:
+                    out.append(time.strftime("%m-%d %H:%M:%S  "))
+                out.append(part)
+                self.bol = part.endswith("\n")
+            try:
+                self.f.write("".join(out)); self.f.flush()
+            except Exception:
+                pass
+
+
+class _Tee:
+    """sys.stdout / sys.stderr that also writes to the log file."""
+    def __init__(self, stream, sink):
+        self._stream, self._sink = stream, sink
+
+    def write(self, text):
+        n = self._stream.write(text) if self._stream else len(text)
+        self._sink(text)
+        return n
+
+    def flush(self):
+        if self._stream:
+            self._stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+class _LogHandler(logging.Handler):
+    def __init__(self, sink):
+        super().__init__()
+        self._sink = sink
+
+    def emit(self, record):
+        self._sink(self.format(record) + "\n")
+
+
+def _install_log_file():
+    path = os.environ.get("RELIEF_LOG_FILE", "data/server.log")
+    if not path or getattr(sys, "_relief_log", None):
+        return
+    try:
+        sink = _LogFile(path)
+    except OSError:
+        return
+    sys._relief_log = sink
+    sys.stdout, sys.stderr = _Tee(sys.stdout, sink), _Tee(sys.stderr, sink)
+    # uvicorn's own logger holds the original stderr; copy its startup lines and errors.
+    # Access logs are left out: the UI polls several times a second.
+    logging.getLogger("uvicorn.error").addHandler(_LogHandler(sink))
+    print(f"[server] started · log file {Path(path).resolve()}", flush=True)
+
+
+_install_log_file()
+
+
+# ---- the running job ----------------------------------------------------------------
+# One job at a time (one GPU). Every browser sees it through /api/progress → job, and a
+# second run is refused with 409 while it runs.
+_CURRENT = None
+
+
+def _job_info():
+    c = _CURRENT
+    if c is None:
+        return None
+    return {**c, "elapsed_s": round(time.time() - c["started_at"], 1)}
+
+
+def _client_label(request):
+    host = request.client.host if request and request.client else ""
+    return "the box" if host in ("127.0.0.1", "::1", "localhost", "") else host
+
+
+def _fmt_secs(sec):
+    sec = int(sec)
+    return f"{sec // 60}m {sec % 60:02d}s" if sec >= 60 else f"{sec}s"
 
 
 @app.get("/api/health")
@@ -209,7 +309,8 @@ def progress():
     the 2.5D-Relief depth map) rides ALL branches — including inactive, because there's a
     real gap between the local stage stopping and ComfyUI's first progress tick."""
     from features._comfy import get_progress
-    pv = {"preview": relief_progress.preview_url(), "preview_label": relief_progress.preview_label()}
+    pv = {"preview": relief_progress.preview_url(), "preview_label": relief_progress.preview_label(),
+          "job": _job_info()}
     cp = get_progress()
     if cp.get("active"):
         return {"active": True, "engine": "comfy", **cp, **pv}
@@ -312,8 +413,10 @@ def _build_meta(feat, coerced, artifacts, duration):
 
 
 @app.post("/api/features/{fid}/run")
-async def run_feature(fid: str, file: UploadFile = File(None),
-                      file2: UploadFile = File(None), params: str = Form("{}")):
+async def run_feature(fid: str, request: Request, file: UploadFile = File(None),
+                      file2: UploadFile = File(None), params: str = Form("{}"),
+                      client_run: str = Form("")):
+    global _CURRENT
     feat = REGISTRY.get(fid)
     if feat is None:
         raise HTTPException(404, f"unknown feature: {fid}")
@@ -322,7 +425,25 @@ async def run_feature(fid: str, file: UploadFile = File(None),
     except json.JSONDecodeError:
         raise HTTPException(400, "params must be a JSON object")
 
+    # check-and-set with no await in between: atomic on the event loop
+    if _CURRENT is not None:
+        c = _CURRENT
+        return JSONResponse(status_code=409, content={"error": (
+            f"The box is busy: {c['name']} has been running for "
+            f"{_fmt_secs(time.time() - c['started_at'])} (started from {c['from']}). "
+            "Wait for it to finish, or cancel it from its live view.")})
     job = uuid.uuid4().hex[:12]
+    _CURRENT = {"id": job, "feature": fid, "name": feat.name, "icon": feat.icon,
+                "engine": feat.engine, "started_at": time.time(),
+                "from": _client_label(request), "client_run": client_run[:64], "input": None}
+    print(f"[job] start {feat.name} ({fid}) · job {job} · from {_CURRENT['from']}", flush=True)
+    try:
+        return await _run_job(feat, fid, job, raw, file, file2)
+    finally:
+        _CURRENT = None
+
+
+async def _run_job(feat, fid, job, raw, file, file2):
     out_dir = OUT_ROOT / job
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -335,6 +456,8 @@ async def run_feature(fid: str, file: UploadFile = File(None),
         kind = feat.inputs[0] if getattr(feat, "inputs", None) else "image"
         inputs[kind] = str(dst)
         inputs.setdefault("image", str(dst))
+        if _CURRENT is not None and dst.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+            _CURRENT["input"] = f"/api/jobs/{job}/{dst.name}"
     if file2 is not None:                                  # second image (e.g. Room Mockup design)
         dst2 = out_dir / f"input2_{_safe_name(file2.filename)}"
         dst2.write_bytes(await file2.read())
@@ -359,13 +482,19 @@ async def run_feature(fid: str, file: UploadFile = File(None),
         artifacts = await run_in_threadpool(_execute)
     except Exception as e:  # surface the error to the client instead of a 500 page
         import traceback
-        traceback.print_exc()                              # full traceback → server console
+        took = _fmt_secs(time.monotonic() - t0)
+        if str(e) == "Cancelled.":                         # user pressed Cancel: not an error
+            print(f"[job] cancelled {feat.name} after {took}", flush=True)
+        else:
+            traceback.print_exc()                          # full traceback → server console
+            print(f"[job] failed {feat.name} after {took}: {e}", flush=True)
         tb = traceback.format_exc().rstrip().splitlines()
         where = next((ln.strip() for ln in reversed(tb) if ln.strip().startswith("File ")), "")
         return JSONResponse(status_code=500, content={
             "job": job, "error": f"{type(e).__name__}: {e}  ·  {where}"})
 
     duration = time.monotonic() - t0
+    print(f"[job] done {feat.name} in {_fmt_secs(duration)} · job {job}", flush=True)
     urls = {k: f"/api/jobs/{job}/{Path(v).name}" for k, v in artifacts.items()}
     meta = _build_meta(feat, coerced, artifacts, duration)
     thumb = next((urls[k] for k in ("heightmap", "image") if k in urls),
