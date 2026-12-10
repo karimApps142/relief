@@ -81,6 +81,7 @@ On the Mac: `relief`, `depthmap`, `mesh_relief`, `cutout` (no-op mask) run. `fac
 start(phases, tiles_total=0, open_ended=False)   # percent = 80*done/total in phase 0; open_ended → UI shows the count, no %/ETA
 set_tiles(total); tick_tile(n=1)
 phase(idx)                     # percent = 80 + 20*idx/len(phases)
+label(text)                    # rename the current phase (sub-step text shown as the UI phase)
 stop()                         # 100%, active=False — always in finally
 set_preview(url, label=None)   # url of an ALREADY-WRITTEN /api/jobs/<job>/<file>; label = card caption
 get(); preview_url()

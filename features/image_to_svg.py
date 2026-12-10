@@ -198,8 +198,8 @@ class ImageToSVGFeature(Feature):
         raw_path = out_dir / "image2svg_raw.txt"
         partial_path = out_dir / "image2svg_partial.txt"
         live = _LivePreview(out_dir, src_w, src_h)
-        relief_progress.start(["Generate SVG", "Clean up"], tiles_total=max_tokens or 31000,
-                              open_ended=True)
+        relief_progress.start(["Loading model", "Generate SVG", "Clean up"],
+                              tiles_total=max_tokens or 31000, open_ended=True)
         tail, done, proc, limit, looped = [], 0, None, max_tokens, False
         try:
             proc = subprocess.Popen(
@@ -210,11 +210,16 @@ class ImageToSVGFeature(Feature):
                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
             for line in proc.stdout:
                 line = line.strip()
-                if line.startswith("TOK "):
+                if line and not line.startswith(("TOK ", "PARTIAL ")):
+                    print(f"[vectorize] {line}", flush=True)     # timings show in the server window
+                if line.startswith("STAGE "):
+                    relief_progress.label(line[6:])
+                elif line.startswith("TOK "):
                     n = int(line.split()[1])
                     relief_progress.tick_tile(n - done); done = n
                 elif line.startswith("LIMIT "):
                     limit = int(line.split()[1])
+                    relief_progress.phase(1)
                     relief_progress.set_tiles(limit)
                 elif line.startswith("LOOP "):
                     looped = True
@@ -232,7 +237,7 @@ class ImageToSVGFeature(Feature):
             if proc.returncode != 0 or not raw_path.exists():
                 raise RuntimeError("SVG worker failed: " + (" | ".join(tail[-6:]) or f"exit {proc.returncode}"))
 
-            relief_progress.phase(1)
+            relief_progress.phase(2)
             raw = raw_path.read_text("utf-8", "replace")
             complete = "</svg>" in raw
             notice = None

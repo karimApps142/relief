@@ -13,6 +13,7 @@ Stdout protocol (one per line; everything else is free-form log):
     TOK <n>            tokens generated so far (every ~32 tokens)
     PARTIAL <n>        --partial file rewritten with the text so far (at most once a second)
     LIMIT <n>          effective max new tokens (request capped to the model's context)
+    STAGE <text>       what the worker is doing now, for the UI (load steps, image encoding)
     LOOP <n>           stopped early: the output started repeating itself
     DONE <n>           finished, <n> tokens; raw model text written to --out
 Exit codes: 0 ok · 2 environment/weights missing · 3 no CUDA · 1 other error.
@@ -29,8 +30,15 @@ from tempfile import TemporaryDirectory
 REPO = "baidu/Unlimited-SVG"
 
 
+T0 = time.monotonic()
+
+
 def say(line):
     print(line, flush=True)
+
+
+def took(t):
+    return f"{time.monotonic() - t:.1f}s"
 
 
 def _is_looping(text, min_repeats=6):
@@ -61,6 +69,7 @@ def main():
     ap.add_argument("--partial", default="")
     a = ap.parse_args()
 
+    say("STAGE Starting the SVG engine")
     try:
         import torch
         from PIL import Image, ImageOps
@@ -81,6 +90,7 @@ def main():
     except Exception as e:
         say(f"weights not found ({type(e).__name__}); run svg\\setup_env.bat")
         return 2
+    say(f"python + torch ready after {took(T0)}")
 
     tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True)
     options = {"low_cpu_mem_usage": True}
@@ -88,12 +98,26 @@ def main():
     if len(weights) == 1:
         with safe_open(weights[0], framework="pt", device="cpu") as shard:
             if shard.metadata() is None:
+                say("STAGE Loading model: reading weights from disk")
+                t = time.monotonic()
                 options = {"low_cpu_mem_usage": False, "state_dict": load_file(weights[0])}
+                gb = weights[0].stat().st_size / 1e9
+                dt = max(time.monotonic() - t, 1e-3)
+                say(f"weights read: {gb:.1f} GB in {dt:.1f}s ({gb * 1000 / dt:.0f} MB/s)")
+    say("STAGE Loading model: building it in memory")
+    t = time.monotonic()
     model = AutoModel.from_pretrained(
         model_path, trust_remote_code=True, use_safetensors=True,
         torch_dtype=torch.bfloat16, attn_implementation="eager", **options,
-    ).eval().cuda()
+    ).eval()
     options.clear()
+    say(f"model built in {took(t)}")
+    say("STAGE Loading model: moving it to the GPU")
+    t = time.monotonic()
+    model = model.cuda()
+    free, total = torch.cuda.mem_get_info()
+    say(f"moved to GPU in {took(t)}; VRAM free {free / 2**30:.1f} of {total / 2**30:.1f} GB")
+    say(f"model loaded, {took(T0)} since start")
     say("LOADED")
 
     partial = Path(a.partial) if a.partial else None
@@ -106,12 +130,17 @@ def main():
             self.ids = []
             self.loop = False
             self.last_loop_check = 0
+            self.t_prompt = time.monotonic()
 
         def put(self, value):
             if not self.prompt_seen:
                 self.prompt_seen = True
+                self.t_prompt = time.monotonic()
                 return
             ids = value.reshape(-1).tolist()
+            if not self.ids:
+                say(f"first token {took(self.t_prompt)} after the image went in (image encoding)")
+                say("STAGE Drawing")
             self.ids.extend(ids)
             self.n += len(ids)
             if self.n - self.last >= 32:
@@ -161,6 +190,7 @@ def main():
         room = max(256, int(ctx) - prompt_len - 8)          # the model cannot see past its context
         limit = min(a.max_tokens, room) if a.max_tokens > 0 else room
         say(f"LIMIT {limit}")
+        say("STAGE Reading the image")
         stops = kwargs.get("stopping_criteria") or StoppingCriteriaList()
         stops = StoppingCriteriaList(list(stops) + [StopOnLoop()])
         kwargs.update(max_new_tokens=limit, no_repeat_ngram_size=0, do_sample=False,
@@ -190,6 +220,7 @@ def main():
     if counter.loop and "</svg>" in raw[-64:]:
         counter.loop = False                     # it closed the SVG anyway
     out.write_text(raw, encoding="utf-8")
+    say(f"generation finished, {took(T0)} since start")
     say(f"DONE {counter.n}")
     return 0
 

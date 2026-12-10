@@ -63,6 +63,15 @@ def phase(idx):
         _state.update(phase_idx=idx, node=ph[idx] if 0 <= idx < len(ph) else "")
 
 
+def label(text):
+    """Rename the current phase (e.g. a worker's sub-step) without moving the bar."""
+    with _lock:
+        ph, i = _state["phases"], _state["phase_idx"]
+        if 0 <= i < len(ph):
+            ph = list(ph); ph[i] = str(text)
+            _state.update(phases=ph, node=str(text))
+
+
 def stop():
     with _lock:
         _state.update(active=False, phase_idx=len(_state["phases"]))
