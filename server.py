@@ -374,12 +374,22 @@ async def run_feature(fid: str, file: UploadFile = File(None),
     return record
 
 
+# Explicit types: FileResponse guesses from Python's mimetypes, which on Windows reads the
+# registry and can map .svg to text/xml or nothing. An <img> then shows a blank SVG.
+_MEDIA_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg", ".webp": "image/webp", ".glb": "model/gltf-binary",
+                ".stl": "model/stl", ".wav": "audio/wav", ".json": "application/json",
+                ".txt": "text/plain; charset=utf-8"}
+
+
 @app.get("/api/jobs/{job}/{name}")
 def get_artifact(job: str, name: str):
     path = OUT_ROOT / job / name
     if not path.exists():
         raise HTTPException(404, "artifact not found")
-    return FileResponse(str(path))
+    ext = path.suffix.lower()
+    headers = {"Content-Security-Policy": "script-src 'none'"} if ext == ".svg" else None
+    return FileResponse(str(path), media_type=_MEDIA_TYPES.get(ext), headers=headers)
 
 
 # Serve the built React UI (web/dist) at "/" when present — single-process prod
