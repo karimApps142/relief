@@ -16,6 +16,7 @@ Stdout protocol (one per line; everything else is free-form log):
     STAGE <text>       what the worker is doing now, for the UI (load steps, image encoding)
     LOOP <n>           stopped early: the output started repeating itself
     DONE <n>           finished, <n> tokens; raw model text written to --out
+    ERROR <text>       generation crashed; --partial holds the text up to that point (exit 1)
 Exit codes: 0 ok · 2 environment/weights missing · 3 no CUDA · 1 other error.
 
 Loading and preprocessing mirror upstream infer_hf.py (MIT, Copyright (c) 2026 Baidu).
@@ -213,10 +214,18 @@ def main():
                 im = im.convert("RGB")
             ImageOps.pad(im, (2048, 2048), method=Image.Resampling.BICUBIC,
                          color=(127, 127, 127)).save(prepared)
-        with torch.inference_mode():
-            raw = model.infer(tokenizer, prompt="<image> SVG:", image_file=str(prepared),
-                              output_path=d, base_size=2048, image_size=2048,
-                              crop_mode=False, eval_mode=True) or ""
+        try:
+            with torch.inference_mode():
+                raw = model.infer(tokenizer, prompt="<image> SVG:", image_file=str(prepared),
+                                  output_path=d, base_size=2048, image_size=2048,
+                                  crop_mode=False, eval_mode=True) or ""
+        except Exception as e:                   # e.g. CUDA out of memory deep into a long design
+            if partial is not None and counter.ids:
+                counter.dump()                   # the newest text, for the app to salvage
+            import traceback
+            traceback.print_exc()
+            say(f"ERROR {type(e).__name__}: {str(e).splitlines()[0][:300] if str(e) else ''}")
+            return 1
     if counter.loop and "</svg>" in raw[-64:]:
         counter.loop = False                     # it closed the SVG anyway
     out.write_text(raw, encoding="utf-8")

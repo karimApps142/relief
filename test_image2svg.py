@@ -277,4 +277,46 @@ assert time.time() - t0 < 15 and image_to_svg._WORKER is None
 assert not relief_progress.get()["active"]
 print("cancel OK")
 
+# 14. malformed model output: drop only the bad element, keep the rest of the design
+head = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><g>'
+ra, cb = '<rect x="1" y="1" width="5" height="5"/>', '<circle cx="50" cy="50" r="9"/>'
+for body, want in [
+    ('<rect x="2" x="3" y="1" width="5" height="5"/>', 2),          # duplicate attribute
+    ('<path d="M0 0 L5 5 <bad"/>', 2),                              # stray '<' in an attribute
+    ('<text x="1" y="9">A&nbsp;B & C</text>', 3),                   # HTML entity, bare '&'
+    ('<g><rect x="7" y="7" width="2" height="2"/></path>', 3),      # mismatched close tag
+    ('<<<>>>', 2),                                                  # garbage
+]:
+    out = _svg.clean_svg(head + ra + body + cb + "</g></svg>", style="original", drop_background=False)
+    assert len(shapes(out)) >= want, (body, out)
+print("malformed output repair OK")
+
+# 15. the worker crashes mid-design (e.g. CUDA out of memory): what it drew is kept + notice
+d = Path("out/image2svg/crash"); d.mkdir(parents=True, exist_ok=True)
+fk = d / "fake.py"
+half = LOGO[:LOGO.index('<g id="upward-arrow">')]
+fk.write_text(textwrap.dedent(f"""
+    import argparse, sys
+    from pathlib import Path
+    ap = argparse.ArgumentParser()
+    for k in ("--image", "--out", "--max-tokens", "--partial"): ap.add_argument(k)
+    a = ap.parse_args()
+    print("LIMIT 31000", flush=True)
+    Path(a.partial).write_text({json.dumps(half)}, encoding="utf-8")
+    print("TOK 6976", flush=True)
+    print("ERROR OutOfMemoryError: CUDA out of memory. Tried to allocate 20.00 MiB", flush=True)
+    sys.exit(1)
+"""))
+os.environ["SVG_PYTHON"], os.environ["SVG_WORKER"] = sys.executable, str(fk)
+try:
+    src = d / "src.png"; Image.new("RGB", (1024, 1024), "white").save(src)
+    pr = feat.coerce({"style": "original", "background": "keep"})
+    arts = feat.run({"image": str(src)}, pr, d)
+finally:
+    del os.environ["SVG_PYTHON"], os.environ["SVG_WORKER"]
+note = pr.get("_notice") or ""
+assert "stopped unexpectedly after 6,976 tokens" in note and "out of memory" in note, note
+assert len(shapes(Path(arts["svg"]).read_text())) == 2                 # background + circle
+print("crash salvage OK")
+
 print("OK: image2svg")

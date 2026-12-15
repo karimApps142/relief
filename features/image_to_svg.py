@@ -313,14 +313,25 @@ class ImageToSVGFeature(Feature):
                 raise RuntimeError(f"{_SETUP_HINT} ({' | '.join(tail[-2:])})")
             if proc.returncode == 3:
                 raise RuntimeError("The SVG environment can't see the GPU (CUDA unavailable).")
+            crash = None
             if proc.returncode != 0 or not raw_path.exists():
-                raise RuntimeError("SVG worker failed: " + (" | ".join(tail[-6:]) or f"exit {proc.returncode}"))
+                why = next((ln[6:] for ln in reversed(tail) if ln.startswith("ERROR ")), "") \
+                    or " | ".join(tail[-3:]) or f"exit {proc.returncode}"
+                text = partial_path.read_text("utf-8", "replace") if partial_path.exists() else ""
+                if not (done and _svg.close_partial_svg(text)):
+                    raise RuntimeError("SVG worker failed: " + why)
+                crash = why                       # keep what was drawn before it stopped
+                raw_path.write_text(text, "utf-8")
 
             relief_progress.phase(2)
             raw = raw_path.read_text("utf-8", "replace")
             complete = "</svg>" in raw
             notice = None
-            if looped:
+            if crash:
+                notice = (f"The SVG engine stopped unexpectedly after {done:,} tokens ({crash}). "
+                          "Everything drawn up to that point is kept; the rest of the design is "
+                          "missing. Run again, or vectorize the image in parts.")
+            elif looped:
                 notice = (f"The model started repeating the same shapes after {done:,} tokens, so "
                           "generation was stopped there. Everything drawn before the repeat is "
                           "kept and repeated copies were removed. Check the design is complete.")

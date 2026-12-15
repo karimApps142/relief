@@ -80,6 +80,68 @@ def _sanitize(el):
             del el.attrib[name]
 
 
+_BAD_AMP = re.compile(r"&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)")
+
+
+def _parse_lenient(body, max_fixes=200):
+    """Parse model output; on a syntax error, drop the offending tag and try again. A long
+    generated drawing can hold one malformed element (a duplicate attribute, a stray '<',
+    an HTML entity); losing that element beats losing the whole design. If that does not
+    converge, keep everything before the first bad tag (closed properly)."""
+    body = _BAD_AMP.sub("&amp;", body)          # bare & and &nbsp;-style entities
+    try:
+        return ET.fromstring(body)
+    except ET.ParseError:
+        pass
+    body = _rebalance(body)                     # stray / misnested close tags
+    data, first_bad = body.encode("utf-8"), None
+    for _ in range(max_fixes):
+        try:
+            return ET.fromstring(data)
+        except ET.ParseError as e:
+            line, col = e.position              # expat: 1-based line, byte column
+            lines = data.split(b"\n")
+            off = sum(len(ln) + 1 for ln in lines[:line - 1]) + col
+            # error on a '<' → it is inside (or right after) the tag that started earlier
+            start = data.rfind(b"<", 0, off if data[off:off + 1] == b"<" else off + 1)
+            end = data.find(b">", off)
+            if start <= 0 or end < 0:
+                break
+            first_bad = start if first_bad is None else min(first_bad, start)
+            data = data[:start] + data[end + 1:]
+    if first_bad:
+        closed = close_partial_svg(body.encode("utf-8")[:first_bad].decode("utf-8", "replace"))
+        if closed:
+            return ET.fromstring(closed)
+    raise ValueError("the model's SVG is malformed beyond repair")
+
+
+def _rebalance(text):
+    """Fix nesting: drop close tags that close nothing, and when a close tag matches an
+    element further up, close the ones opened inside it first. Unclosed ones close at the end."""
+    out, stack, pos = [], [], 0
+    for m in _TAG.finditer(text):
+        out.append(text[pos:m.start()])
+        pos = m.end()
+        closing, name, selfclose = m.group(1), m.group(2), m.group(3)
+        if name is None:                         # comment / processing instruction
+            out.append(m.group(0))
+        elif closing:
+            if name in stack:
+                while stack:
+                    top = stack.pop()
+                    out.append(f"</{top}>")
+                    if top == name:
+                        break
+        else:
+            out.append(m.group(0))
+            if not selfclose:
+                stack.append(name)
+    out.append(text[pos:])
+    out.extend(f"</{n}>" for n in reversed(stack))
+    return "".join(out)
+
+
 def parse_svg(text):
     """Extract the first <svg>…</svg> and parse it. Rejects DTD/entities outright."""
     m = re.search(r"<svg\b.*?</svg>", text or "", re.S)
@@ -88,7 +150,7 @@ def parse_svg(text):
     body = m.group(0)
     if re.search(r"<!DOCTYPE|<!ENTITY", body, re.I):
         raise ValueError("SVG with a DTD/entities is not accepted")
-    root = ET.fromstring(body)
+    root = _parse_lenient(body)
     if _local(root.tag) != "svg":
         raise ValueError("root element is not <svg>")
     _sanitize(root)
