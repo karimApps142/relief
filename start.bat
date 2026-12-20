@@ -25,7 +25,7 @@ if not exist ".venv\Scripts\python.exe" (
 echo.
 echo Starting server. Leave this window open.
 echo   Local:     http://localhost:8000
-echo   From Mac:  http://100.86.189.84:8000   (Tailscale)
+echo   From Mac:  http://100.88.161.66:8000   (Tailscale)
 echo   Stop:      press Ctrl+C
 echo.
 

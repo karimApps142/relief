@@ -184,7 +184,7 @@ class MyComfyFeature(Feature):
 - `control` values the UI renders: `slider, stepper, seg, select, switch, textarea, lora`. **Any other value renders a label with no input.**
 - `stepper` always gets a "Randomize" button: use it for seeds only.
 - `group`: `basic` or `advanced` only. Anything else is never rendered.
-- `depends_on={"param": "mode", "value": "clone"}`: shown only when that param strictly equals that one value.
+- `depends_on={"param": "mode", "value": "clone"}`: shown only when that param strictly equals that one value and that param is itself visible.
 - `suffix` shows only on slider/stepper value badges; `placeholder` only on textarea.
 - `coerce()` output: numbers are **floats** (cast with `int()`), clamped to min/max; bool strings parsed; a select value outside `choices` → default; unknown keys dropped; other types pass through.
 - `coerce` runs outside the server's try block: a bad value gives a plain-text 500. Validate in `run()` and raise `ValueError("…")` for user mistakes.
@@ -284,4 +284,4 @@ print("OK")
 - [ ] Comfy feature: `comfyReady` + `ComfyWizard` + `ComfyStatus` updated, or it's deliberately gated on Krea.
 - [ ] Any `web/src` change: `cd web && npx tsc --noEmit -p . && npm run build`, commit `web/dist`.
 - [ ] `docs/ARCHITECTURE.md` §6/§7 updated.
-- [ ] GPU/ComfyUI behaviour verified on the Windows box (`ssh ad@100.86.189.84`, `F:\relief`, `start.bat`).
+- [ ] GPU/ComfyUI behaviour verified on the Windows box (`ssh ad@100.88.161.66`, `F:\relief`, `start.bat`).

@@ -38,7 +38,7 @@ Vite + React 18 + TypeScript. No router, no state library, no UI kit. Light them
 
 - Uploads come from `needs_image` (label `input_labels.image` or "Input image"), `needs_image2` (`input_labels.image2` or "Second image"), `needs_mesh` (fixed "3D model", shares the `file` slot), `needs_audio` (fixed "Reference voice", shares the `file` slot, hidden when `values.mode` is `design`/`preset`, never blocks Generate).
 - Generate is disabled when `(needs_image || needs_mesh) && !file` or `needs_image2 && !file2`.
-- Params: `group==='basic'` shown, `'advanced'` in a collapsible section, anything else never rendered. `depends_on` = strict equality to one value.
+- Params: `group==='basic'` shown, `'advanced'` in a collapsible section, anything else never rendered. `depends_on` = strict equality to one value, and the parent param must itself be visible (nested hiding, e.g. relief Clay mode hides Depth model and so DA3 variant).
 
 | `control` | Renders | Notes |
 |---|---|---|

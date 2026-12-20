@@ -29,7 +29,7 @@ start.bat
 ./start.sh
 ```
 
-Then open **http://localhost:8000** (or, on the box via Tailscale, **http://100.86.189.84:8000**).
+Then open **http://localhost:8000** (or, on the box via Tailscale, **http://100.88.161.66:8000**).
 
 > First run: on the **Relief** tab click **Download models** (BiRefNet + Depth-Anything, ~2.3 GB)
 > for full quality. For the image tabs, the **Set up the image engine** wizard installs ComfyUI and

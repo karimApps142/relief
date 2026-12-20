@@ -7,7 +7,7 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 - Windows box: `start.bat` (git pull, then uvicorn on :8000; needs `.venv\Scripts\python.exe`)
 - UI build (required after any `web/src` change): `cd web && npm run build`
 - UI dev: `cd web && npm run dev` (:5173, proxies `/api` to :8000)
-- Tests (run from repo root, CPU): `RELIEF_BACKEND=lite python test_geom.py`, then `python test_pipeline.py` and `python test_features.py` (currently fails, see `docs/KNOWN_ISSUES.md`), and `python test_image2svg.py`. Plain assert scripts; pytest is not configured.
+- Tests (run from repo root, CPU): `RELIEF_BACKEND=lite python test_geom.py`, then `python test_pipeline.py` and `python test_features.py` (currently fails, see `docs/KNOWN_ISSUES.md`), `python test_image2svg.py` and `RELIEF_BACKEND=lite python test_clay.py`. Plain assert scripts; pytest is not configured.
 - UI typecheck (build does not typecheck): `cd web && npx tsc --noEmit -p .`
 - Legacy Gradio: `python app_gradio.py` (:7860)
 
@@ -19,6 +19,7 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 | One feature | `features/<name>.py` |
 | Relief orchestration, params | `pipeline.py` (`ReliefParams`, `generate_relief`) |
 | Geometry math | `relief_core.py` |
+| Clay-render relief mode | `relief_clay.py` (`pipeline._clay_height`) |
 | Lite vs full backend | `backends.py` |
 | GPU models (lazy) | `models.py`; weight gate in `model_manager.py` |
 | ComfyUI install, weights, start | `comfy_manager.py`; graph client `features/_comfy.py` |

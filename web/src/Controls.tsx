@@ -306,7 +306,14 @@ export default function Controls({ s }: { s: Studio }) {
     const v = s.values[name]
     return v === undefined ? f.params.find((x) => x.name === name)?.default : v
   }
-  const visible = (p: ParamSpec) => !p.depends_on || effective(p.depends_on.param) === p.depends_on.value
+  // A param is visible only if its condition holds AND the param it depends on is itself
+  // visible (e.g. relief's DA3 variant hides when Clay mode hides the Depth model picker).
+  const visible = (p: ParamSpec, seen: string[] = []): boolean => {
+    if (!p.depends_on) return true
+    const parent = f.params.find((x) => x.name === p.depends_on!.param)
+    if (parent && !seen.includes(parent.name) && !visible(parent, [...seen, p.name])) return false
+    return effective(p.depends_on.param) === p.depends_on.value
+  }
   const k2eModels = Object.values(s.comfy?.krea2_edit_models || {})
   const krea2EditReady = !!s.comfy?.nodes?.krea2edit && k2eModels.length > 0 && k2eModels.every(Boolean)
   const basic = f.params.filter((p) => p.group === 'basic' && visible(p))

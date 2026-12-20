@@ -17,7 +17,7 @@ cd /d F:\relief
 ```
 cd web
 npm install                                          # once
-RELIEF_API=http://100.86.189.84:8000 npm run dev
+RELIEF_API=http://100.88.161.66:8000 npm run dev
 ```
 Open **http://localhost:5173** on the Mac. Vite proxies `/api` → the box, so the
 GPU does the work and the UI is served locally with hot-reload.
@@ -28,6 +28,6 @@ cd web && npm install && npm run build               # -> web/dist
 # server.py auto-serves web/dist at "/" — then just:
 .venv\Scripts\python.exe -m uvicorn server:app --host 0.0.0.0 --port 8000
 ```
-Open `http://100.86.189.84:8000`.
+Open `http://100.88.161.66:8000`.
 
 > The legacy Gradio UI (`app_gradio.py`) still works unchanged during the migration.

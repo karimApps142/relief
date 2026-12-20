@@ -382,6 +382,8 @@ def _model_label(feat, coerced):
         if feat.id in ("image_edit", "room_mockup", "apply_texture", "relief_ai"):
             return "Qwen-Image-Edit-2511 Q3"
         return "Krea-2-Turbo " + coerced.get("quant", "Q4_K_M")
+    if feat.id == "relief" and coerced.get("mode") == "clay":
+        return "Depth-Anything-V2-L · clay"
     return _DEPTH_LABEL.get(coerced.get("depth_model"), coerced.get("depth_model", ""))
 
 

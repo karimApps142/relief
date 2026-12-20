@@ -42,7 +42,8 @@ class LiteBackend:
         return (n + 1.0) / 2.0                      # HxWx3 in [0,1]
 
     def estimate_depth(self, image: Image.Image, model="lite", tiling=False,
-                       grids=None, da3_variant=None, face_crop=True, on_tile=None):
+                       grids=None, da3_variant=None, face_crop=True, on_tile=None,
+                       input_size=None):
         # crude luminance pseudo-depth so the Mac/lite path still yields a heightmap
         rgb = np.asarray(image.convert("RGB"))
         g = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
@@ -77,7 +78,8 @@ class FullBackend:
 
     def estimate_depth(self, image, model="depth-anything", tiling=False,
                        grids=((3, 3), (6, 6)), da3_variant="DA3MONO-LARGE", face_crop=True,
-                       on_tile=None):
+                       on_tile=None, input_size=None):
+        """`input_size` (single pass only) = DA-V2 working resolution; None = model default."""
         _tile = rc.tiled_depth_facecrop if face_crop else rc.tiled_depth
         if model == "depth-anything":                  # DA-V2-L: crop-friendly, input_size scalable
             if tiling:
@@ -85,6 +87,8 @@ class FullBackend:
                              on_tile=on_tile)
             if on_tile:
                 on_tile()
+            if input_size:
+                return self._m.estimate_depth(image, input_size=int(input_size))
             return self._m.estimate_depth(image)
         if model == "depth-anything-3":                # DA3 (capped ~504; tiling helps modestly)
             try:

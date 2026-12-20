@@ -22,6 +22,7 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 | `service.py` | Legacy API (`/relief`, `/health`, `/models/*`). |
 | `app_gradio.py` | Legacy Gradio UI. Writes to literal `out/`. |
 | `pipeline.py` | `generate_relief` orchestrator, `ReliefParams`, depth cache. |
+| `relief_clay.py` | Clay-render relief mode: depth + image-brightness fusion (CPU). |
 | `backends.py` | `get_backend` → `LiteBackend` / `FullBackend`. |
 | `relief_core.py` | Pure numpy/OpenCV/trimesh geometry. |
 | `relief_progress.py` | Process-global progress for local relief engine. |
@@ -52,7 +53,7 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 4. **`_execute`** in `run_in_threadpool`. If `needs_comfy`: `_free_relief_vram()`, `set_resident("image")`, `comfy_manager.ensure_running()` (never raises, may block 60 s). Else `set_resident("relief")` and nothing is freed. Then `feat.run(inputs, coerced, out_dir)` → `{artifact: path}`.
 5. **Failure:** `{job, error}`, HTTP 500. **Success:** `job.json` written (§5); artifacts become `/api/jobs/<job>/<file>`.
 6. **Progress:** UI polls `GET /api/progress` (400 ms while running). `engine` is `comfy` (ComfyUI progress) or `local` (`relief_progress.get`), plus `preview`.
-7. **Relief inside `feat.run`:** `features/relief.py` → `pipeline.generate_relief(backend="auto")` → `_generate_relief`: depth (cached in `_RAW_CACHE`) → optional normals → `remove_background` → `rc.tiled_relief_heightmap` → `relief_heightmap.png` (16-bit) → optional `relief_heat.png` → `relief.stl` (`heightmap_to_surface` or `heightmap_to_solid`) → `preview.glb`, `heat3d.glb`. The `relief` feature turns off colormap/preview, so it returns only `heightmap` + `stl`.
+7. **Relief inside `feat.run`:** `features/relief.py` → `pipeline.generate_relief(backend="auto")` → `_generate_relief`: `mode="clay"` → `_clay_height` (one DA-V2-L pass at `clay_res`, then `relief_clay.clay_relief_heightmap`); else `_photo_height`: depth (cached in `_RAW_CACHE`) → optional normals → `remove_background` → `rc.tiled_relief_heightmap` → `relief_heightmap.png` (16-bit) → optional `relief_heat.png` → `relief.stl` (`heightmap_to_surface` or `heightmap_to_solid`) → `preview.glb`, `heat3d.glb`. The `relief` feature turns off colormap/preview, so it returns only `heightmap` + `stl`.
 8. **AI relief:** `relief_ai` runs `depth_worker.py` via `subprocess.Popen(sys.executable, …)`, reads `TILE`/`DONE` from stdout, then runs a Qwen edit in ComfyUI.
 
 ## 4. Subsystems
@@ -71,14 +72,14 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 - **Symbols:** `base.Feature` (attrs `id, name, description, inputs, input_labels, params, needs_comfy, engine, est_runtime, vram, output_kinds, icon, guide`), `base.ParamSpec` (`name, type, default, label, min, max, step, choices, control, group, help, suffix, placeholder, depends_on`), `Feature.run`, `schema()`, `coerce()`, `features.REGISTRY`, `register()`.
 - **Contracts:** `run(inputs, params, out_dir) -> {artifact: path}`; thumbnail uses `heightmap` or `image`. `coerce`: numbers clamped to min/max; select falls back to default; `lora` passes through. `schema()` derives `needs_image`, `needs_image2`, `needs_mesh`, `needs_audio` from `inputs`.
 - **Gotchas:**
-  - `group` and `depends_on` are UI-only (`ParamSpec` has no `hidden` field).
+  - `group` and `depends_on` are UI-only (`ParamSpec` has no `hidden` field). A param whose `depends_on` parent is hidden is hidden too (nested).
   - Unknown `control` renders only label + help (no input). `control="lora"` is bound to a param named `loras`.
   - `coerce` returns numbers as float (cast with `int()`); unknown keys dropped.
   - `mesh_relief` reads `inputs.get("image")`; works because the server aliases the first upload to `image`.
 
 ### 4.3 Relief geometry (CPU)
 - **Symbols (`relief_core.py`):** `tiled_relief_heightmap` (main path), `solve_poisson_neumann` (DCT), `integrate_normals`, `fuse_depth_normals`, `to_heightmap_16bit`, `mesh_to_heightmap`, `heightmap_to_surface`, `heightmap_to_solid`, `heightmap_to_preview`, `colorize_height` (display only), `tiled_depth`, `tiled_depth_facecrop`, `detect_face_box`.
-- **Symbols (`pipeline.py`):** `ReliefParams` (dataclass), `generate_relief(image_path, out_dir, params, backend)`, `_generate_relief`, `_count_passes`, `_GRIDS` (low, medium, high, ultra, max), `_RAW_CACHE`.
+- **Symbols (`pipeline.py`):** `ReliefParams` (dataclass), `generate_relief(image_path, out_dir, params, backend)`, `_generate_relief`, `_photo_height`, `_clay_height`, `_clay_depth` (OOM fallback 1260→1036→770), `_count_passes`, `_GRIDS` (low, medium, high, ultra, max), `_RAW_CACHE`.
 - **Contracts:** `to_heightmap_16bit` → uint16; `normalize=False` clips to [0,1]. Tiled output in `[base, base+fig_span]`: pipeline 0.50/0.45; depthmap 0.12/0.88 with `bg=0.0`. `heightmap_to_solid` base defaults to 2.0 mm (`base_mm`). Defaults: `depth_model="depth-anything"`, `tile_detail="medium"`, `normal_source="sapiens"`, `surface_smooth=0.3`, `make_preview=True`, `normal_detail=False`.
 - **Gotchas:**
   - Legacy `ReliefParams` fields `tiling`, `refine`, `depth_smooth`, `depth_compress`, `normals`, `facial_detail` are silently ignored. Only `tile_detail` tiles. `app_gradio` controls "Edge refine", "Depth smoothing", "Depth range", "Hi-res tiling" do nothing.
@@ -90,6 +91,7 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
   - `mesh_to_heightmap` speed (per-triangle loop) is **unclear**. `clean_generated_mesh` is never called.
   - Dead: `compose_relief`, `compose_relief_perpart`, `hair_anisotropic`, `normalize_local`, `_clahe_tiles`, `compose_onto_base`, `depth_to_heightmap`, `guided_refine_depth`, `clean_generated_mesh`. `bas_relief_compress`, `enhance_detail`, `flatten_background` only used by `test_geom.py`.
   - Tile choices differ: `relief` off–max, `relief_ai` off–high, `portrait` medium–max.
+- **Clay mode (`relief_clay.py`):** for inputs that are already a grey clay/relief render on black. `clay_relief_heightmap(rgb, depth, mask, mix, detail, profile)` → (height [0,1], background exactly 0; silhouette). Steps: brightness (mean RGB, despeckle) → silhouette = not black-background-connected-to-border (else AI mask via `remove_background`) → `level_depth` (plane on background, slope on bright outer band) → `(1-mix)·depth + mix·brightness` → `convex_lift` → `edge_preserving_smooth` (Perona-Malik ×5) → `detail_transfer` (band-pass σ size/200–size/40) → optional `high_speed_profile` (γ 1.2). `edge_protection` fades every step near the outline. Params `mode, clay_mix (0.25), clay_detail (0.5), clay_profile (full|high_speed), clay_res (1260)`. Measured on the box: DA-V2-L at 1260 px = 10.5 s, 3.1 GB peak; fusion ~1.4 s for 1254². Not for normal photos (skin tone and lighting become bumps).
 
 ### 4.4 Depth, normals, background models (GPU)
 - **Symbols (`models.py`):** `remove_background(image, model="birefnet")`, `estimate_depth`, `estimate_depth_sapiens`, `estimate_depth_da3`, `estimate_normals_stable`, `estimate_normals_marigold`, `estimate_normals_sapiens`, `parse_regions`, `restore_faces`, `unload_all()`. Loaders are `@lru_cache(maxsize=1)`. `DEVICE = cuda if available else cpu`.
@@ -261,7 +263,7 @@ Backend: **geo** CPU/numpy · **local** in-process torch/CPU models · **comfy**
 | Python | `.venv/bin/python` if present, else `python3` | requires `.venv\Scripts\python.exe` |
 | ComfyUI | cannot run comfy features | `comfy.bat` in own console (piped stdout breaks nodes); expects `..\ComfyUI` |
 | Path | repo | `F:\relief` |
-| Access | localhost | Tailscale `100.86.189.84:8000` (per `start.bat`) |
+| Access | localhost | Tailscale `100.88.161.66:8000` (per `start.bat`) |
 
 - **Docker:** `Dockerfile` (`nvidia/cuda:12.1.1-cudnn8-runtime-ubuntu22.04`) runs `service:app`: legacy `/relief` only, no `/api/*`, no UI, no ComfyUI. Sets `RELIEF_BACKEND=auto`. Build status **unclear**.
 - **Env:** `RELIEF_BACKEND` (lite), `RELIEF_OUT_ROOT` (server `data/jobs`; service `data/relief_jobs`), `COMFYUI_DIR` (`<repo-parent>/ComfyUI`), `COMFYUI_URL` (127.0.0.1:8188, host:port), `COMFYUI_VRAM` (`lowvram`), LLM vars (§4.8), `HY3D_WORKFLOW_API`, `RELIEF_API` (Vite dev), `SVG_PYTHON` (default `svg/env/.venv` python), `RELIEF_LOG_FILE` (`data/server.log`).

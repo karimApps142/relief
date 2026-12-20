@@ -49,6 +49,13 @@ class ReliefParams:
     colormap: str = "turbo"         # heat-map render: turbo|inferno|magma|viridis|plasma|jet|off (viz only)
     make_preview: bool = True       # emit the downsampled 3D-preview GLB (off for the lean CNC path)
     backend: str = None             # "lite" | "full" | "auto" | None (env default)
+    # --- Clay-render mode (relief_clay.py): for inputs that are already a shaded grey
+    #     clay/relief render on black. Depth gives the form, image brightness the detail. ---
+    mode: str = "photo"             # photo (tiled depth) | clay (depth + brightness fusion)
+    clay_mix: float = 0.25          # share of image brightness mixed into the height
+    clay_detail: float = 0.5        # strength of the mid-scale shading transfer
+    clay_profile: str = "full"      # full | high_speed (gamma 1.2 lift inside the subject)
+    clay_res: int = 1260            # single-pass DA-V2-L resolution (falls back on OOM)
     # --- legacy fields (ignored by the tiled engine; kept so service.py / app_gradio
     #     don't break). Detail now comes from tiling, not these. ---
     normals: str = "marigold"
@@ -63,7 +70,8 @@ def _count_passes(params):
     """Exact number of depth forward-passes for this run — drives the tile progress bar.
     tiled_depth = 1 global + coarse grid + fine grid; the face-crop path adds 1 body pass.
     A grid of n×m overlapping tiles is (2n-1)×(2m-1) passes."""
-    if params.tile_detail == "off" or params.depth_model == "sapiens":
+    if (getattr(params, "mode", "photo") == "clay" or params.tile_detail == "off"
+            or params.depth_model == "sapiens"):
         return 1
     (a, b), (c, d) = _GRIDS.get(params.tile_detail, _GRIDS["medium"])
     g = lambda x, y: (2 * x - 1) * (2 * y - 1)
@@ -79,7 +87,9 @@ def generate_relief(image_path, out_dir, params: ReliefParams = ReliefParams(),
     import relief_progress
     be = get_backend(backend or getattr(params, "backend", None))
 
-    phases = ["Depth + tiling", "Heightmap", "STL mesh"]
+    clay = getattr(params, "mode", "photo") == "clay"
+    phases = ["Depth" if clay else "Depth + tiling",
+              "Clay fusion" if clay else "Heightmap", "STL mesh"]
     if getattr(params, "make_preview", True):
         phases.append("3D preview")
     relief_progress.start(phases, tiles_total=_count_passes(params))
@@ -94,6 +104,58 @@ def _generate_relief(image_path, out_dir, params, be):
     out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
     image = Image.open(image_path).convert("RGB")
 
+    if getattr(params, "mode", "photo") == "clay":
+        height, mask = _clay_height(image_path, image, params, be)
+    else:
+        height, mask = _photo_height(image_path, image, params, be)
+
+    # 3. export 16-bit (no renormalize — keep the shallow base/range we built)
+    height16 = rc.to_heightmap_16bit(height, normalize=False)
+    png_path = out / "relief_heightmap.png"
+    cv2.imwrite(str(png_path), height16)         # 16-bit PNG
+
+    # 3b. optional heat-map render — a colored "surface heat map" PNG (visualization only;
+    #     the 16-bit heightmap + STL above are untouched). Background painted flat.
+    heat_path = None
+    cmap = getattr(params, "colormap", "turbo")
+    if cmap and str(cmap).lower() != "off":
+        hmask = mask
+        if hmask is not None and hmask.shape[:2] != height16.shape[:2]:
+            hmask = cv2.resize(hmask, (height16.shape[1], height16.shape[0]))
+        heat = rc.colorize_height(height16, hmask, cmap=cmap)
+        heat_path = out / "relief_heat.png"
+        cv2.imwrite(str(heat_path), cv2.cvtColor(heat, cv2.COLOR_RGB2BGR))
+
+    # 4. STL
+    relief_progress.phase(2)
+    if params.make_solid:
+        mesh = rc.heightmap_to_solid(height16, params.relief_depth_mm, params.pixel_mm)
+    else:
+        mesh = rc.heightmap_to_surface(height16, params.relief_depth_mm, params.pixel_mm)
+    stl_path = out / "relief.stl"
+    mesh.export(str(stl_path))
+
+    arts = {"heightmap": str(png_path), "stl": str(stl_path)}
+
+    # lightweight downsampled GLB for the in-browser 3D viewer (skipped on the lean path)
+    if getattr(params, "make_preview", True):
+        relief_progress.phase(3)
+        preview_path = out / "preview.glb"
+        rc.heightmap_to_preview(height16, params.relief_depth_mm,
+                                params.pixel_mm).export(str(preview_path))
+        arts["preview3d"] = str(preview_path)
+    if heat_path is not None:
+        arts["relief_heat"] = str(heat_path)
+        heat3d_path = out / "heat3d.glb"         # same relief, vertex-colored by the ramp
+        rc.heightmap_to_preview(height16, params.relief_depth_mm, params.pixel_mm,
+                                colormap=cmap).export(str(heat3d_path))
+        arts["heat3d"] = str(heat3d_path)
+    return arts
+
+
+def _photo_height(image_path, image, params, be):
+    """Photo mode: tiled monocular depth -> lean heightmap. Returns (height, mask)."""
+    import relief_progress
     # 1. TILED high-res depth (the detail lives here). Cached on (image, model,
     #    detail level) so the geometry sliders below re-tune instantly.
     relief_progress.phase(0)
@@ -143,46 +205,57 @@ def _generate_relief(image_path, out_dir, params, be):
                                        surface_detail=getattr(params, "surface_detail", 0.0),
                                        surface_luma=luma,
                                        surface_smooth=getattr(params, "surface_smooth", 0.0))
+    return height, mask
 
-    # 3. export 16-bit (no renormalize — keep the shallow base/range we built)
-    height16 = rc.to_heightmap_16bit(height, normalize=False)
-    png_path = out / "relief_heightmap.png"
-    cv2.imwrite(str(png_path), height16)         # 16-bit PNG
 
-    # 3b. optional heat-map render — a colored "surface heat map" PNG (visualization only;
-    #     the 16-bit heightmap + STL above are untouched). Background painted flat.
-    heat_path = None
-    cmap = getattr(params, "colormap", "turbo")
-    if cmap and str(cmap).lower() != "off":
-        hmask = mask
-        if hmask is not None and hmask.shape[:2] != height16.shape[:2]:
-            hmask = cv2.resize(hmask, (height16.shape[1], height16.shape[0]))
-        heat = rc.colorize_height(height16, hmask, cmap=cmap)
-        heat_path = out / "relief_heat.png"
-        cv2.imwrite(str(heat_path), cv2.cvtColor(heat, cv2.COLOR_RGB2BGR))
+# single-pass depth resolutions to try for clay mode, largest first (multiples of 14)
+_CLAY_RES = (1260, 1036, 770)
 
-    # 4. STL
-    relief_progress.phase(2)
-    if params.make_solid:
-        mesh = rc.heightmap_to_solid(height16, params.relief_depth_mm, params.pixel_mm)
-    else:
-        mesh = rc.heightmap_to_surface(height16, params.relief_depth_mm, params.pixel_mm)
-    stl_path = out / "relief.stl"
-    mesh.export(str(stl_path))
 
-    arts = {"heightmap": str(png_path), "stl": str(stl_path)}
+def _clay_depth(image, params, be):
+    """One DA-V2-L pass at clay_res; on CUDA out-of-memory retry at the next size down."""
+    want = int(getattr(params, "clay_res", 1260) or 1260)
+    sizes = [want] + [r for r in _CLAY_RES if r < want]
+    for i, res in enumerate(sizes):
+        try:
+            return be.estimate_depth(image, model="depth-anything", tiling=False,
+                                     input_size=res, on_tile=None)
+        except Exception as e:
+            if "out of memory" not in str(e).lower() or i == len(sizes) - 1:
+                raise
+            try:
+                import torch
+                torch.cuda.empty_cache()
+            except Exception:
+                pass
+            print(f"[relief] clay depth at {res}px ran out of VRAM, retrying at {sizes[i + 1]}px")
 
-    # lightweight downsampled GLB for the in-browser 3D viewer (skipped on the lean path)
-    if getattr(params, "make_preview", True):
-        relief_progress.phase(3)
-        preview_path = out / "preview.glb"
-        rc.heightmap_to_preview(height16, params.relief_depth_mm,
-                                params.pixel_mm).export(str(preview_path))
-        arts["preview3d"] = str(preview_path)
-    if heat_path is not None:
-        arts["relief_heat"] = str(heat_path)
-        heat3d_path = out / "heat3d.glb"         # same relief, vertex-colored by the ramp
-        rc.heightmap_to_preview(height16, params.relief_depth_mm, params.pixel_mm,
-                                colormap=cmap).export(str(heat3d_path))
-        arts["heat3d"] = str(heat3d_path)
-    return arts
+
+def _clay_height(image_path, image, params, be):
+    """Clay-render mode: one high-res depth pass fused with the image's own shading
+    (relief_clay). The depth is cached like photo mode so the clay sliders re-tune
+    instantly. Returns (height, mask)."""
+    import relief_progress
+    import relief_clay
+    relief_progress.phase(0)
+    try:
+        ckey = (image_path, os.path.getmtime(image_path), "clay", int(params.clay_res))
+    except OSError:
+        ckey = None
+    cache = _RAW_CACHE.get(ckey, {}) if ckey is not None else {}
+    if "depth" not in cache:
+        cache["depth"] = _clay_depth(image, params, be)
+    relief_progress.tick_tile(9999)
+    rgb = np.asarray(image)
+    # AI mask only when the image has no black background to cut the silhouette from
+    if "mask" not in cache:
+        cache["mask"] = None if relief_clay.has_black_background(rgb) \
+            else be.remove_background(image)
+    if ckey is not None:
+        _RAW_CACHE.clear(); _RAW_CACHE[ckey] = cache
+
+    relief_progress.phase(1)
+    height, sil = relief_clay.clay_relief_heightmap(
+        rgb, cache["depth"], mask=cache["mask"], mix=float(params.clay_mix),
+        detail=float(params.clay_detail), profile=params.clay_profile)
+    return height, sil.astype(np.float32)
