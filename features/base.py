@@ -35,7 +35,7 @@ class ParamSpec:
     step: float = None
     choices: list = None
     control: str = None
-    group: str = "basic"          # 'basic' | 'advanced'
+    group: str = "basic"          # 'basic' | 'advanced' | 'hidden' (not in the left panel; e.g. relief fine tune lives beside the 3D view)
     help: str = ""
     suffix: str = ""              # unit shown after the value, e.g. " mm", " px"
     placeholder: str = ""

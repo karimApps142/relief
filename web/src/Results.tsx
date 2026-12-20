@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Studio } from './studio'
 import { Button } from './ds'
 import { Icon } from './icons'
 import { fmtDur } from './api'
-import type { Progress, LiveJob } from './api'
+import type { Progress, LiveJob, RunRecord } from './api'
+const ReliefViewer = lazy(() => import('./ReliefViewer'))   // three.js loads only for Clay results
+import { ParamField } from './Controls'
 
 const eyebrow: React.CSSProperties = { font: '600 11px var(--hf-font-sans)', letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--hf-text-tertiary)' }
 
@@ -262,6 +264,64 @@ function RunView({ p, elapsed, runState, fid, engine, onCancel, header }: {
   )
 }
 
+// Clay relief result: one large 3D view, the Geometry Fine Tune sliders beside it (they
+// re-render the relief live through the studio's retune loop), small download buttons.
+const FT_KEYS = ['ft_brightness', 'ft_contrast', 'ft_intensity', 'ft_highlights', 'ft_shadows', 'ft_midtones']
+const DOWNLOADS: Array<[string, string]> = [['heightmap', 'Heightmap PNG'], ['stl', 'STL'], ['shaded', 'Image']]
+
+function isClayView(rec: RunRecord): boolean {
+  return rec.feature === 'relief' && (!!rec.artifacts.relief3d || (rec.meta?.params?.mode === 'clay' && !!rec.artifacts.preview3d))
+}
+
+function ClayResultView({ s, rec }: { s: Studio; rec: RunRecord }) {
+  const f = s.active!
+  const v = s.values
+  const specs = FT_KEYS.map((k) => f.params.find((p) => p.name === k)).filter(Boolean) as typeof f.params
+  const dims = /(\d+)\s*[×x]\s*(\d+)/.exec(rec.meta?.dimensions || '')
+  const pixelMm = Number(v.pixel_mm ?? rec.meta?.params?.pixel_mm) || 0.1
+  const depthMm = Number(v.relief_depth_mm ?? rec.meta?.params?.relief_depth_mm) || 5
+  const widthMm = dims ? Number(dims[1]) * pixelMm : 0
+  const depthRatio = widthMm > 0 ? Math.min(0.5, depthMm / widthMm) : 0.06
+  const url = rec.artifacts.relief3d || rec.artifacts.preview3d
+  const changed = FT_KEYS.some((k) => Number(v[k] || 0) !== 0)
+  const dl: React.CSSProperties = { height: 30, padding: '0 11px', display: 'inline-flex', alignItems: 'center', gap: 6, borderRadius: 9, border: '1px solid var(--hf-border)', background: 'var(--hf-surface-1)', color: 'var(--hf-text-secondary)', font: '600 12px var(--hf-font-sans)', textDecoration: 'none' }
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 300px', gap: 14, height: 'calc(100vh - 210px)', minHeight: 520 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0 }}>
+        <div style={{ flex: 1, minHeight: 0, borderRadius: 16, background: '#16161a' }}><Suspense fallback={null}><ReliefViewer url={url} depthRatio={depthRatio} busy={s.tuning} /></Suspense></div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ ...eyebrow, marginRight: 4 }}>Download</span>
+          {DOWNLOADS.filter(([k]) => rec.artifacts[k]).map(([k, label]) => (
+            <a key={k} href={rec.artifacts[k]} download title={`Download ${rec.artifacts[k].split('/').pop()?.split('?')[0]}`} style={dl}>
+              <Icon name="download" size={14} />{label}
+            </a>
+          ))}
+        </div>
+      </div>
+      <div style={{ border: '1px solid var(--hf-border)', borderRadius: 16, background: 'var(--hf-surface-1)', boxShadow: 'var(--hf-sheen-top)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+        <div style={{ padding: '15px 17px 12px', borderBottom: '1px solid var(--hf-border-subtle)', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Icon name="sliders" size={16} />
+          <strong style={{ fontSize: 14 }}>Geometry Fine Tune</strong>
+        </div>
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 17px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+          {specs.map((p) => (
+            <ParamField key={p.name} p={{ ...p, help: undefined }} value={v[p.name] ?? p.default} onChange={(x) => s.setVal(p.name, x)} />
+          ))}
+          <span style={{ font: '400 11.5px var(--hf-font-sans)', color: 'var(--hf-text-tertiary)', lineHeight: 1.45 }}>
+            The 3D view follows the sliders live. The heightmap and STL downloads are rebuilt about a second after you stop.
+          </span>
+        </div>
+        <div style={{ padding: '12px 17px', borderTop: '1px solid var(--hf-border-subtle)' }}>
+          <button disabled={!changed} onClick={() => FT_KEYS.forEach((k) => s.setVal(k, 0))}
+            style={{ width: '100%', height: 34, borderRadius: 10, border: '1px solid var(--hf-border)', background: 'var(--hf-surface-2)', color: changed ? 'var(--hf-text-primary)' : 'var(--hf-text-tertiary)', font: '600 13px var(--hf-font-sans)', cursor: changed ? 'pointer' : 'default' }}>
+            Reset
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function ResultsBody({ s }: { s: Studio }) {
   const f = s.active
   const p = s.progress
@@ -323,17 +383,17 @@ function ResultsBody({ s }: { s: Studio }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 24, padding: '0 10px', borderRadius: 99, background: 'var(--hf-success-dim)', color: 'var(--hf-success)', font: '600 11px var(--hf-font-sans)' }}><Icon name="check" size={12} sw={3} />Complete</span>
         <span style={{ font: '500 12px var(--hf-font-mono)', color: 'var(--hf-text-tertiary)' }}>took {fmtDur(meta.duration_s)}</span>
-        {s.tuning && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 24, padding: '0 10px', borderRadius: 99, background: 'var(--hf-surface-2)', color: 'var(--hf-text-secondary)', font: '600 11px var(--hf-font-sans)' }}><span style={{ width: 7, height: 7, borderRadius: 99, background: 'var(--hf-live)', animation: 'rs-pulse 1.6s var(--hf-ease-out) infinite' }} />Updating…</span>}
+        {s.tuning && !isClayView(rec) && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 24, padding: '0 10px', borderRadius: 99, background: 'var(--hf-surface-2)', color: 'var(--hf-text-secondary)', font: '600 11px var(--hf-font-sans)' }}><span style={{ width: 7, height: 7, borderRadius: 99, background: 'var(--hf-live)', animation: 'rs-pulse 1.6s var(--hf-ease-out) infinite' }} />Updating…</span>}
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
           <button onClick={s.generate} style={{ height: 34, padding: '0 14px', borderRadius: 10, border: '1px solid var(--hf-border)', background: 'var(--hf-surface-1)', color: 'var(--hf-text-primary)', font: '600 13px var(--hf-font-sans)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}><Icon name="rerun" size={15} />Re-run</button>
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: grid, gap: 14, alignItems: 'start' }}>
+      {isClayView(rec) ? <ClayResultView s={s} rec={rec} /> : <div style={{ display: 'grid', gridTemplateColumns: grid, gap: 14, alignItems: 'start' }}>
         {compareArt
           ? <BeforeAfter before={before} after={compareArt[1]} onExpand={() => setZoom(true)} />
           : arts.map(([name, url]) => <ArtifactCard key={name} name={name} url={url} />)}
-      </div>
+      </div>}
 
       {meta.notice && (
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '12px 14px', borderRadius: 12, border: '1px solid var(--hf-warning)', background: 'var(--hf-warning-dim)', color: 'var(--hf-text-primary)', font: '500 13px/1.5 var(--hf-font-sans)' }}>

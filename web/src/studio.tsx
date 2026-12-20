@@ -265,7 +265,7 @@ export function useStudio() {
     const v = values['relief']
     const rec = record
     const ok = activeId === 'relief' && runState === 'result' && !!rec && rec.feature === 'relief'
-      && rec.meta?.params?.mode === 'clay' && v?.mode === 'clay'
+      && rec.meta?.params?.mode === 'clay'
     if (!ok || !rec) { t.job = ''; return }
     if (t.job !== rec.job) {               // a new result: its own settings are the baseline
       const base = { ...v, ...rec.meta.params }

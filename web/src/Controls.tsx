@@ -111,7 +111,7 @@ function ChoiceNotes({ choices, value, onChange }: { choices: Choice[]; value: a
   )
 }
 
-function ParamField({ p, value, onChange }: { p: ParamSpec; value: any; onChange: (v: any) => void }) {
+export function ParamField({ p, value, onChange }: { p: ParamSpec; value: any; onChange: (v: any) => void }) {
   if (p.control === 'switch') {
     return (
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 14 }}>

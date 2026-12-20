@@ -173,12 +173,15 @@ def _export_relief(height, mask, out, params):
     # lightweight downsampled GLB for the in-browser 3D viewer (skipped on the lean path)
     if getattr(params, "make_preview", True):
         relief_progress.phase(3)
-        preview_path = out / "preview.glb"
-        rc.heightmap_to_preview(height16, params.relief_depth_mm,
-                                params.pixel_mm).export(str(preview_path))
-        arts["preview3d"] = str(preview_path)
-    if shaded_path is not None and "preview3d" in arts:   # clay: show the two views first
-        arts = {"shaded": arts.pop("shaded"), "preview3d": arts.pop("preview3d"), **arts}
+        if shaded_path is not None:              # clay: the UI builds the mesh from a packed height PNG
+            arts["relief3d"] = rc.heightmap_to_packed_png(height16, out / "relief3d.png", RELIEF3D_FINAL)
+        else:
+            preview_path = out / "preview.glb"
+            rc.heightmap_to_preview(height16, params.relief_depth_mm,
+                                    params.pixel_mm).export(str(preview_path))
+            arts["preview3d"] = str(preview_path)
+    if "relief3d" in arts:                       # clay: 3D view first, then the downloads
+        arts = {"relief3d": arts.pop("relief3d"), **arts}
     if heat_path is not None:
         arts["relief_heat"] = str(heat_path)
         heat3d_path = out / "heat3d.glb"         # same relief, vertex-colored by the ramp
@@ -325,6 +328,7 @@ def _clay_height(image_path, image, params, be):
 
 
 LIVE_MAX = 800   # live retune preview size (long side, px)
+RELIEF3D_LIVE, RELIEF3D_FINAL = 384, 640   # longest side of the 3D-view height texture
 
 
 def clay_retune(image_path, out_dir, params, backend="auto", final=False):
@@ -352,12 +356,9 @@ def clay_retune(image_path, out_dir, params, backend="auto", final=False):
         shaded = out / "relief_shaded.png"
         cv2.imwrite(str(shaded), cv2.cvtColor(relief_clay.shade(height), cv2.COLOR_RGB2BGR))
         arts = {"shaded": str(shaded)}
-        if getattr(params, "make_preview", True):    # coarse 3D preview, same physical size
-            px = params.pixel_mm * (image.width / max(1, height.shape[1]))
-            preview = out / "preview.glb"
-            rc.heightmap_to_preview(rc.to_heightmap_16bit(height, normalize=False),
-                                    params.relief_depth_mm, px, max_px=256).export(str(preview))
-            arts["preview3d"] = str(preview)
+        if getattr(params, "make_preview", True):    # coarse height texture for the 3D view
+            arts["relief3d"] = rc.heightmap_to_packed_png(
+                rc.to_heightmap_16bit(height, normalize=False), out / "relief3d.png", RELIEF3D_LIVE)
         return arts
     height, sil = _clay_fuse(rgb, depth, mask, params)
     return _export_relief(height, sil.astype(np.float32), out, params)

@@ -138,7 +138,11 @@ live = clay_retune("out/clay_input.png", "out/clay", rp, backend="lite", final=F
 assert set(live) == {"shaded"} and cv2.imread(live["shaded"]).shape[:2] == (H, W)
 rp_p = ReliefParams(mode="clay", colormap="off", make_preview=True, ft_brightness=30)
 live2 = clay_retune("out/clay_input.png", "out/clay", rp_p, backend="lite", final=False)
-assert set(live2) == {"shaded", "preview3d"} and os.path.getsize(live2["preview3d"]) > 1000
+assert set(live2) == {"shaded", "relief3d"}
+p3 = np.asarray(Image.open(live2["relief3d"]).convert("RGB")).astype(np.int32)
+assert max(p3.shape[:2]) == min(384, max(H, W)) and p3[..., 2].max() == 0   # R=hi, G=lo, B=0
+h3 = p3[..., 0] * 256 + p3[..., 1]
+assert h3.max() > 30000 and h3.min() == 0                                    # relief + flat background
 rp3 = ReliefParams(mode="clay", ft_contrast=30, colormap="off", make_preview=False)
 fin = clay_retune("out/clay_input.png", "out/clay", rp3, backend="lite", final=True)
 assert {"shaded", "heightmap", "stl"} <= set(fin)
@@ -152,9 +156,9 @@ c = TestClient(server.app)
 with open("out/clay_input.png", "rb") as fh:
     r = c.post("/api/features/relief/run", files={"file": ("clay.png", fh, "image/png")},
                data={"params": json.dumps({"mode": "clay"})})
-rec = r.json(); assert list(rec["artifacts"])[:2] == ["shaded", "preview3d"], rec["artifacts"]
+rec = r.json(); assert list(rec["artifacts"])[:2] == ["relief3d", "shaded"], rec["artifacts"]
 r = c.post("/api/relief/retune", data={"job": rec["job"], "params": json.dumps({"clay_smooth": 0.9}), "final": "0"})
-assert r.status_code == 200 and set(r.json()["artifacts"]) == {"shaded", "preview3d"}, r.text
+assert r.status_code == 200 and set(r.json()["artifacts"]) == {"shaded", "relief3d"}, r.text
 assert c.get(r.json()["artifacts"]["shaded"]).status_code == 200
 r = c.post("/api/relief/retune", data={"job": rec["job"], "params": json.dumps({"ft_brightness": 20}), "final": "1"})
 d = r.json(); assert r.status_code == 200 and d["meta"]["params"]["ft_brightness"] == 20, r.text
