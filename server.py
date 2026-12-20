@@ -383,7 +383,10 @@ def _model_label(feat, coerced):
             return "Qwen-Image-Edit-2511 Q3"
         return "Krea-2-Turbo " + coerced.get("quant", "Q4_K_M")
     if feat.id == "relief" and coerced.get("mode") == "clay":
-        return "Depth-Anything-V2-L · clay"
+        if coerced.get("clay_model") == "da3mono":
+            return "Depth-Anything-3 Mono-L · clay"
+        tiles = coerced.get("clay_tiles", "off")
+        return "Depth-Anything-V2-L · clay" + ("" if tiles in (None, "off") else f" · tiled {tiles}")
     return _DEPTH_LABEL.get(coerced.get("depth_model"), coerced.get("depth_model", ""))
 
 
@@ -550,7 +553,7 @@ async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: s
         fields = ReliefParams.__dataclass_fields__
         rp = ReliefParams(**{k: v for k, v in coerced.items() if k in fields})
         rp.clay_res = int(rp.clay_res or 1260)
-        rp.colormap, rp.make_preview, rp.surface_smooth = "off", False, 0.0
+        rp.colormap, rp.make_preview, rp.surface_smooth = "off", True, 0.0
         return clay_retune(str(inp), str(out_dir), rp, backend="auto", final=is_final)
 
     t0 = time.monotonic()

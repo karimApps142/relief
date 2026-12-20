@@ -56,6 +56,8 @@ class ReliefParams:
     clay_detail: float = 0.5        # strength of the mid-scale shading transfer
     clay_profile: str = "full"      # full | high_speed (gamma 1.2 lift inside the subject)
     clay_res: int = 1260            # single-pass DA-V2-L resolution (falls back on OOM)
+    clay_model: str = "v2l"         # v2l (DA-V2-L, best detail) | da3mono (DA3MONO-LARGE, Apache-2.0)
+    clay_tiles: str = "off"         # off | low | medium | high: tiled DA-V2-L depth (v2l only)
     clay_smooth: float = 0.5        # surface-noise removal (denoise + coring + smoothing passes)
     clay_pit: float = 0.3           # limit how deep dark spots (pupils, shadows) carve
     clay_curve: float = 1.0         # height curve: >1 deeper valleys, <1 flatter
@@ -80,8 +82,14 @@ def _count_passes(params):
     """Exact number of depth forward-passes for this run — drives the tile progress bar.
     tiled_depth = 1 global + coarse grid + fine grid; the face-crop path adds 1 body pass.
     A grid of n×m overlapping tiles is (2n-1)×(2m-1) passes."""
-    if (getattr(params, "mode", "photo") == "clay" or params.tile_detail == "off"
-            or params.depth_model == "sapiens"):
+    if getattr(params, "mode", "photo") == "clay":
+        tiles = getattr(params, "clay_tiles", "off")
+        if tiles == "off" or getattr(params, "clay_model", "v2l") != "v2l":
+            return 1
+        (a, b), (c, d) = _GRIDS.get(tiles, _GRIDS["medium"])
+        g = lambda x, y: (2 * x - 1) * (2 * y - 1)
+        return 1 + g(a, b) + g(c, d) + 1             # global + grids + face-crop body pass
+    if params.tile_detail == "off" or params.depth_model == "sapiens":
         return 1
     (a, b), (c, d) = _GRIDS.get(params.tile_detail, _GRIDS["medium"])
     g = lambda x, y: (2 * x - 1) * (2 * y - 1)
@@ -98,7 +106,8 @@ def generate_relief(image_path, out_dir, params: ReliefParams = ReliefParams(),
     be = get_backend(backend or getattr(params, "backend", None))
 
     clay = getattr(params, "mode", "photo") == "clay"
-    phases = ["Depth" if clay else "Depth + tiling",
+    clay_tiled = clay and _count_passes(params) > 1
+    phases = ["Depth + tiling" if (clay_tiled or not clay) else "Depth",
               "Clay fusion" if clay else "Heightmap", "STL mesh"]
     if getattr(params, "make_preview", True):
         phases.append("3D preview")
@@ -168,6 +177,8 @@ def _export_relief(height, mask, out, params):
         rc.heightmap_to_preview(height16, params.relief_depth_mm,
                                 params.pixel_mm).export(str(preview_path))
         arts["preview3d"] = str(preview_path)
+    if shaded_path is not None and "preview3d" in arts:   # clay: show the two views first
+        arts = {"shaded": arts.pop("shaded"), "preview3d": arts.pop("preview3d"), **arts}
     if heat_path is not None:
         arts["relief_heat"] = str(heat_path)
         heat3d_path = out / "heat3d.glb"         # same relief, vertex-colored by the ramp
@@ -234,14 +245,29 @@ def _photo_height(image_path, image, params, be):
 
 # single-pass depth resolutions to try for clay mode, largest first (multiples of 14)
 _CLAY_RES = (1260, 1036, 770)
+_DA3_MAX_RES = 1008          # largest DA3 working size measured on the 12 GB box (3.1 GB)
 
 
 def _clay_depth(image, params, be):
-    """One DA-V2-L pass at clay_res; on CUDA out-of-memory retry at the next size down."""
+    """Clay-mode depth. v2l: one DA-V2-L pass at clay_res, or tiled (clay_tiles) with the
+    face-crop tiler. da3mono: one DA3MONO-LARGE pass (<= 1008 px). On CUDA out-of-memory
+    a single pass retries at the next size down."""
+    import relief_progress
+    model = getattr(params, "clay_model", "v2l")
+    tiles = getattr(params, "clay_tiles", "off")
+    if model == "v2l" and tiles != "off":
+        return be.estimate_depth(image, model="depth-anything", tiling=True,
+                                 grids=_GRIDS.get(tiles, _GRIDS["medium"]), face_crop=True,
+                                 on_tile=relief_progress.tick_tile)
     want = int(getattr(params, "clay_res", 1260) or 1260)
-    sizes = [want] + [r for r in _CLAY_RES if r < want]
+    if model == "da3mono":
+        want = min(want, _DA3_MAX_RES)
+    sizes = [want] + [r for r in (_CLAY_RES if model == "v2l" else (770, 504)) if r < want]
     for i, res in enumerate(sizes):
         try:
+            if model == "da3mono":
+                return be.estimate_depth(image, model="depth-anything-3", tiling=False,
+                                         da3_variant="DA3MONO-LARGE", input_size=res)
             return be.estimate_depth(image, model="depth-anything", tiling=False,
                                      input_size=res, on_tile=None)
         except Exception as e:
@@ -261,7 +287,8 @@ def _clay_inputs(image_path, image, params, be):
     import relief_progress
     import relief_clay
     try:
-        ckey = (str(image_path), os.path.getmtime(image_path), "clay", int(params.clay_res))
+        ckey = (str(image_path), os.path.getmtime(image_path), "clay", int(params.clay_res),
+                getattr(params, "clay_model", "v2l"), getattr(params, "clay_tiles", "off"))
     except OSError:
         ckey = None
     cache = _RAW_CACHE.get(ckey, {}) if ckey is not None else {}
@@ -324,6 +351,13 @@ def clay_retune(image_path, out_dir, params, backend="auto", final=False):
         height, _ = _clay_fuse(rgb, depth, mask, params)
         shaded = out / "relief_shaded.png"
         cv2.imwrite(str(shaded), cv2.cvtColor(relief_clay.shade(height), cv2.COLOR_RGB2BGR))
-        return {"shaded": str(shaded)}
+        arts = {"shaded": str(shaded)}
+        if getattr(params, "make_preview", True):    # coarse 3D preview, same physical size
+            px = params.pixel_mm * (image.width / max(1, height.shape[1]))
+            preview = out / "preview.glb"
+            rc.heightmap_to_preview(rc.to_heightmap_16bit(height, normalize=False),
+                                    params.relief_depth_mm, px, max_px=256).export(str(preview))
+            arts["preview3d"] = str(preview)
+        return arts
     height, sil = _clay_fuse(rgb, depth, mask, params)
     return _export_relief(height, sil.astype(np.float32), out, params)

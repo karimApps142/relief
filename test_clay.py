@@ -136,6 +136,9 @@ print("12 fine tune ok")
 from pipeline import clay_retune
 live = clay_retune("out/clay_input.png", "out/clay", rp, backend="lite", final=False)
 assert set(live) == {"shaded"} and cv2.imread(live["shaded"]).shape[:2] == (H, W)
+rp_p = ReliefParams(mode="clay", colormap="off", make_preview=True, ft_brightness=30)
+live2 = clay_retune("out/clay_input.png", "out/clay", rp_p, backend="lite", final=False)
+assert set(live2) == {"shaded", "preview3d"} and os.path.getsize(live2["preview3d"]) > 1000
 rp3 = ReliefParams(mode="clay", ft_contrast=30, colormap="off", make_preview=False)
 fin = clay_retune("out/clay_input.png", "out/clay", rp3, backend="lite", final=True)
 assert {"shaded", "heightmap", "stl"} <= set(fin)
@@ -149,13 +152,40 @@ c = TestClient(server.app)
 with open("out/clay_input.png", "rb") as fh:
     r = c.post("/api/features/relief/run", files={"file": ("clay.png", fh, "image/png")},
                data={"params": json.dumps({"mode": "clay"})})
-rec = r.json(); assert "shaded" in rec["artifacts"], rec
+rec = r.json(); assert list(rec["artifacts"])[:2] == ["shaded", "preview3d"], rec["artifacts"]
 r = c.post("/api/relief/retune", data={"job": rec["job"], "params": json.dumps({"clay_smooth": 0.9}), "final": "0"})
-assert r.status_code == 200 and set(r.json()["artifacts"]) == {"shaded"}, r.text
+assert r.status_code == 200 and set(r.json()["artifacts"]) == {"shaded", "preview3d"}, r.text
 assert c.get(r.json()["artifacts"]["shaded"]).status_code == 200
 r = c.post("/api/relief/retune", data={"job": rec["job"], "params": json.dumps({"ft_brightness": 20}), "final": "1"})
 d = r.json(); assert r.status_code == 200 and d["meta"]["params"]["ft_brightness"] == 20, r.text
 assert c.post("/api/relief/retune", data={"job": "../etc", "params": "{}"}).status_code == 400
 assert c.post("/api/relief/retune", data={"job": "deadbeef0000", "params": "{}"}).status_code == 404
 print("14 retune route ok")
+# 15. STL orientation: image top -> max Y (upright), surface faces point up (+Z)
+import relief_core as rco
+hm16 = np.zeros((40, 30), np.uint16); hm16[:10, :] = 60000   # tall band at the image TOP
+for build in (rco.heightmap_to_surface, rco.heightmap_to_solid):
+    m = build(hm16, 8.0, 1.0)
+    V = np.asarray(m.vertices)
+    tall = V[V[:, 2] > V[:, 2].max() - 0.01]
+    assert tall[:, 1].mean() > V[:, 1].mean(), f"{build.__name__}: image top is not at max Y"
+surf = rco.heightmap_to_surface(np.full((5, 5), 30000, np.uint16), 8.0, 1.0)
+assert np.all(np.asarray(surf.face_normals)[:, 2] > 0.99), "surface normals must face +Z"
+prev = rco.heightmap_to_preview(hm16, 8.0, 1.0)
+PV = np.asarray(prev.vertices); ptall = PV[PV[:, 2] > PV[:, 2].max() - 0.01]
+assert ptall[:, 1].mean() > PV[:, 1].mean(), "preview GLB must stay upright"
+print("15 STL orientation ok")
+# 16. depth model + tiling options: schema, pass counts, cache key, lite run
+from pipeline import _count_passes
+assert names["clay_tiles"].depends_on == {"param": "clay_model", "value": "v2l"}
+assert _count_passes(ReliefParams(mode="clay")) == 1
+assert _count_passes(ReliefParams(mode="clay", clay_tiles="medium")) == 148
+assert _count_passes(ReliefParams(mode="clay", clay_model="da3mono", clay_tiles="high")) == 1
+for kw in (dict(clay_model="da3mono"), dict(clay_tiles="low")):
+    a = generate_relief("out/clay_input.png", "out/clay_m", ReliefParams(mode="clay", colormap="off",
+                        make_preview=False, **kw), backend="lite")
+    assert os.path.exists(a["heightmap"]) and os.path.exists(a["shaded"])
+assert server._model_label(f, f.coerce({"mode": "clay", "clay_model": "da3mono"})) == "Depth-Anything-3 Mono-L · clay"
+assert server._model_label(f, f.coerce({"mode": "clay", "clay_tiles": "low"})).endswith("tiled low")
+print("16 model + tiling options ok")
 print("ALL CLAY TESTS PASSED")

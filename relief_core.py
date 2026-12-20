@@ -634,7 +634,9 @@ def heightmap_to_surface(height16, z_scale_mm=8.0, pixel_mm=0.1):
     """Open top-surface mesh — fine for CNC (CAM closes the model)."""
     h = height16.astype(np.float64) / 65535.0
     rows, cols = h.shape
-    xv, yv = np.meshgrid(np.arange(cols) * pixel_mm, np.arange(rows) * pixel_mm)
+    # image row 0 is the TOP of the picture, so it gets the largest Y: the STL opens
+    # upright (Y up) in CAM / slicers / viewers instead of upside down.
+    xv, yv = np.meshgrid(np.arange(cols) * pixel_mm, (rows - 1 - np.arange(rows)) * pixel_mm)
     V = np.stack([xv.ravel(), yv.ravel(), (h * z_scale_mm).ravel()], 1)
     idx = np.arange(rows * cols).reshape(rows, cols)
     v00, v10 = idx[:-1, :-1].ravel(), idx[1:, :-1].ravel()
@@ -649,7 +651,7 @@ def heightmap_to_preview(height16, z_scale_mm=8.0, pixel_mm=0.1, max_px=320, col
     preview. A closed solid renders correctly lit from any angle (an open surface
     goes dark/invisible from the back). The full-res STL (100+ MB) is too heavy
     for a browser, so we downsample. The image Y axis points DOWN while the 3D
-    viewer is Y-up, so flip Y to make it upright, then re-fix outward normals."""
+    viewer is Y-up; heightmap_to_solid already puts image row 0 at the top (max Y)."""
     h = height16
     rows, cols = h.shape
     scale = min(1.0, float(max_px) / max(rows, cols))
@@ -658,12 +660,7 @@ def heightmap_to_preview(height16, z_scale_mm=8.0, pixel_mm=0.1, max_px=320, col
                        (max(2, int(cols * scale)), max(2, int(rows * scale))),
                        interpolation=cv2.INTER_AREA).astype(np.uint16)
         pixel_mm = pixel_mm / scale            # keep the physical dimensions
-    m = heightmap_to_solid(h, z_scale_mm, pixel_mm)
-    m.apply_transform([[1, 0, 0, 0],
-                       [0, -1, 0, 0],            # flip image-Y -> viewer up
-                       [0, 0, 1, 0],
-                       [0, 0, 0, 1]])
-    trimesh.repair.fix_normals(m)               # outward normals after the reflection
+    m = heightmap_to_solid(h, z_scale_mm, pixel_mm)   # already upright (row 0 = max Y)
     if colormap is not None:                    # 3D "surface heat map": per-vertex color ramp
         hn = h.astype(np.float32)
         lo, hi = np.percentile(hn, [1, 99])
@@ -692,7 +689,9 @@ def heightmap_to_solid(height16, z_scale_mm=8.0, pixel_mm=0.1, base_mm=2.0):
     """Watertight solid (top + base + walls) — needed for 3D printing."""
     h = height16.astype(np.float64) / 65535.0
     rows, cols = h.shape
-    xv, yv = np.meshgrid(np.arange(cols) * pixel_mm, np.arange(rows) * pixel_mm)
+    # image row 0 is the TOP of the picture, so it gets the largest Y: the STL opens
+    # upright (Y up) in CAM / slicers / viewers instead of upside down.
+    xv, yv = np.meshgrid(np.arange(cols) * pixel_mm, (rows - 1 - np.arange(rows)) * pixel_mm)
     N = rows * cols
     top = np.stack([xv.ravel(), yv.ravel(),
                     (h * z_scale_mm + base_mm).ravel()], 1)

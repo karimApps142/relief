@@ -358,7 +358,8 @@ def _da3(repo):
     return DepthAnything3.from_pretrained(repo).to(device=DEVICE)
 
 
-def estimate_depth_da3(image: Image.Image, variant: str = _DA3_DEFAULT) -> np.ndarray:
+def estimate_depth_da3(image: Image.Image, variant: str = _DA3_DEFAULT,
+                       process_res: int = None) -> np.ndarray:
     """Monocular depth from Depth Anything 3 (single image), mapped back to the
     input resolution. Returns HxW float where LARGER = NEARER (matches the other
     depth backends). `variant` selects the hub repo, e.g. DA3MONO-LARGE / DA3-GIANT."""
@@ -369,7 +370,9 @@ def estimate_depth_da3(image: Image.Image, variant: str = _DA3_DEFAULT) -> np.nd
     tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False).name
     img.save(tmp)
     try:
-        pred = _da3("depth-anything/" + variant).inference([tmp])
+        model = _da3("depth-anything/" + variant)
+        pred = model.inference([tmp], process_res=int(process_res)) if process_res \
+            else model.inference([tmp])
     finally:
         try:
             _os.unlink(tmp)

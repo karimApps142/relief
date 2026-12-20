@@ -18,7 +18,7 @@ class ReliefFeature(Feature):
     icon = "box"
     est_runtime = "~5 s – 4 min"
     vram = "~2–4 GB"
-    output_kinds = ["Heightmap PNG", "STL mesh", "Shaded preview (Clay mode)"]
+    output_kinds = ["Heightmap PNG", "STL mesh", "Shaded + 3D preview (Clay mode)"]
     params = [
         ParamSpec("mode", "select", "photo", "Mode", control="seg",
                   help="Pick by what you upload. Tap an option below for details.",
@@ -31,6 +31,22 @@ class ReliefFeature(Feature):
                                     "ChatGPT or Nano Banana). Depth gives the form and the image's "
                                     "own shading gives crisp carved detail. Not for normal photos: "
                                     "skin colour and lighting would turn into bumps."}]),
+        ParamSpec("clay_model", "select", "v2l", "Depth model", control="seg",
+                  depends_on={"param": "mode", "value": "clay"},
+                  help="Which AI model reads the 3D form. Tap an option for details.",
+                  choices=[{"value": "v2l", "label": "Depth Anything V2 L",
+                            "desc": "Best detail on clay renders (tested). 10 s, 3 GB. "
+                                    "Licence: non-commercial (CC-BY-NC 4.0)."},
+                           {"value": "da3mono", "label": "Depth Anything 3 Mono",
+                            "desc": "Slightly softer detail, about as fast. Licence: Apache-2.0, "
+                                    "safe for commercial work."}]),
+        ParamSpec("clay_tiles", "select", "off", "Depth tiling",
+                  depends_on={"param": "clay_model", "value": "v2l"},
+                  help="Runs depth on overlapping tiles (focused on the face) for crisper eyes, "
+                       "nose and lips. Slower; Off is one pass.",
+                  choices=[{"value": "off", "label": "Off · 1 pass"}, {"value": "low", "label": "Low · 60 passes"},
+                           {"value": "medium", "label": "Medium · 148 passes (~1.5 min)"},
+                           {"value": "high", "label": "High · 276 passes"}]),
         ParamSpec("clay_profile", "select", "full", "Profile", control="seg",
                   depends_on={"param": "mode", "value": "clay"},
                   help="Full keeps the natural height curve; High speed deepens valleys for a bolder carve.",
@@ -117,7 +133,7 @@ class ReliefFeature(Feature):
         rp = ReliefParams(**{k: v for k, v in params.items() if k in fields})
         rp.clay_res = int(rp.clay_res or 1260)
         rp.colormap = "off"        # heat-map view removed from this feature
-        rp.make_preview = False    # 3D render removed — heightmap (16-bit PNG) + STL only
+        rp.make_preview = rp.mode == "clay"   # Clay: 3D preview (updates live); Photo: PNG + STL only
         rp.surface_smooth = 0.0    # no polish blur — the tiled depth IS the detail; the hidden
                                    # 0.3 bilateral (sigmaSpace ~5px) was softening the carve
         return generate_relief(inputs["image"], str(out_dir), rp, backend="auto")

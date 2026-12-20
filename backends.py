@@ -97,7 +97,8 @@ class FullBackend:
                     return _tile(image, D, grids=grids, on_tile=on_tile)
                 if on_tile:
                     on_tile()
-                return self._m.estimate_depth_da3(image, variant=da3_variant)
+                return self._m.estimate_depth_da3(image, variant=da3_variant,
+                                                  process_res=input_size)
             except Exception:
                 return self._m.estimate_depth(image)   # fallback: Depth-Anything-V2
         # sapiens: NEVER tile — the whole-person prior breaks on context-free crops
