@@ -56,6 +56,7 @@ class ReliefParams:
     clay_detail: float = 0.5        # strength of the mid-scale shading transfer
     clay_profile: str = "full"      # full | high_speed (gamma 1.2 lift inside the subject)
     out_size: str = "original"     # heightmap size: original | 2k | 4k (long side); keeps the mm size
+    stl_full: bool = False          # STL at the output size (capped at STL_MAX) instead of the input size
     clay_res: int = 1260            # single-pass DA-V2-L resolution (falls back on OOM)
     clay_model: str = "v2l"         # v2l (DA-V2-L, best detail) | da3mono (DA3MONO-LARGE, Apache-2.0)
     clay_tiles: str = "off"         # off | low | medium | high: tiled DA-V2-L depth (v2l only)
@@ -120,7 +121,7 @@ def generate_relief(image_path, out_dir, params: ReliefParams = ReliefParams(),
 
 
 OUT_SIZES = {"original": 0, "2k": 2048, "4k": 4096}   # long side of the heightmap
-STL_MAX = 2048        # STL long side cap: a 4K surface STL would be ~1.6 GB
+STL_MAX = 2048        # STL long side cap when stl_full is on: a 4K surface STL would be ~1.6 GB
 
 
 def _target_size(image, params):
@@ -194,9 +195,16 @@ def _export_relief(height, mask, out, params, px_mm=None):
 
     # 4. STL
     relief_progress.phase(2)
+    # The STL stays at the INPUT size (as before 2K/4K existed) unless stl_full is on;
+    # only the heightmap PNG grows. stl_full builds it at the output size, capped at STL_MAX.
     stl16, stl_px = height16, px
-    if max(height16.shape) > STL_MAX:             # keep the STL usable; the PNG holds full res
-        k = STL_MAX / max(height16.shape)
+    in_w = max(2, round(height16.shape[1] * px / float(params.pixel_mm)))
+    k_in = min(1.0, in_w / height16.shape[1])          # back to the input size
+    if getattr(params, "stl_full", False):              # output size, capped, never below input
+        k = max(k_in, min(1.0, STL_MAX / max(height16.shape)))
+    else:
+        k = k_in
+    if k < 1.0:
         stl16 = cv2.resize(height16, (max(2, round(height16.shape[1] * k)), max(2, round(height16.shape[0] * k))),
                            interpolation=cv2.INTER_AREA)
         stl_px = px * height16.shape[1] / stl16.shape[1]

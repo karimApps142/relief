@@ -135,10 +135,12 @@ class ReliefFeature(Feature):
                             "desc": "2048 px long side. Smoother curves and finer tool paths."},
                            {"value": "4k", "label": "4K",
                             "desc": "4096 px long side, for large plates and fine finishing passes. "
-                                    "Slower, and each live update is rebuilt at 4K. The STL is capped "
-                                    "at 2048 px (a 4K STL would be about 1.6 GB); use the PNG in your "
-                                    "CAM software for full detail. Clay mode re-fuses the image's "
-                                    "shading at 4K. For truly new detail, upscale the image first."}]),
+                                    "Slower: each rebuild after a slider change takes ~10 s. Clay mode re-fuses "
+                                    "the image's shading at 4K. For truly new detail, upscale the image first."}]),
+        ParamSpec("stl_full", "bool", False, "Full-size STL",
+                  help="Off: the STL keeps the uploaded image's size (small file, same as before) and only "
+                       "the heightmap PNG gets 2K/4K. On: the STL follows Output size up to 2048 px "
+                       "(a 2K STL is about 400 MB)."),
     ]
 
     def run(self, inputs, params, out_dir):

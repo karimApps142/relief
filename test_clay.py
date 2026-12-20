@@ -205,7 +205,13 @@ for size, L in (("2k", 2048), ("4k", 4096)):
     assert max(hm.shape) == L and hm.dtype == np.uint16, hm.shape
     st = trimesh.load(a["stl"]); wb = st.bounds[:, 0]
     assert abs((wb[1] - wb[0]) - (w0[1] - w0[0])) < 0.02 * (w0[1] - w0[0]), (wb, w0)   # same mm width
-    assert len(st.vertices) <= pl.STL_MAX ** 2 * 3                                      # capped
+    assert os.path.getsize(a["stl"]) == os.path.getsize(base["stl"])                    # STL stays input size
+b2 = generate_relief("out/clay_input.png", "out/clay_full", ReliefParams(mode="clay", colormap="off",
+                     make_preview=False, out_size="4k", stl_full=True), backend="lite")
+sf = trimesh.load(b2["stl"]); wf = sf.bounds[:, 0]
+assert os.path.getsize(b2["stl"]) > 20 * os.path.getsize(base["stl"])                  # optional big STL
+assert abs((wf[1] - wf[0]) - (w0[1] - w0[0])) < 0.02 * (w0[1] - w0[0])
+assert len(sf.vertices) <= pl.STL_MAX ** 2 * 3                                           # capped
 ph = generate_relief("out/clay_input.png", "out/photo_2k", ReliefParams(colormap="off", make_preview=False,
                      out_size="2k", tile_detail="off"), backend="lite")
 assert max(cv2.imread(ph["heightmap"], cv2.IMREAD_UNCHANGED).shape) == 2048
