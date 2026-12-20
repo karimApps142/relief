@@ -32,6 +32,7 @@ Vite + React 18 + TypeScript. No router, no state library, no UI kit. Light them
 ### Run state machine (`useStudio`)
 - `idle → submitting → running → result | error`. `running` starts on the first `progress.active` or after 700 ms.
 - Polls: `/api/progress` every 400 ms and elapsed every 100 ms while running; **every 1 s while not running** into `live` (the box's current job, any browser's); comfy/models/system status every 2.8 s **always** (also in Chat). Jobs list only at boot and after a successful run.
+- Live re-tune (`studio.tsx`): with a relief result made in Clay mode and Mode still Clay, changing a `clay_*`/`ft_*` slider calls `retuneRelief(job, values, false)` after 120 ms (shaded preview) and `retuneRelief(..., true)` 900 ms after the last change (heightmap + STL, record replaced; `relief_depth_mm`/`pixel_mm` trigger only the final). One request at a time, the latest settings win, 409 retries after 400 ms. `s.tuning` drives the "Updating…" chip in `Results.tsx`. Artifact `shaded` is labelled "Shaded preview".
 - Cancel: aborts the fetch, calls `comfyInterrupt()` and `cancelRun()` (`POST /api/cancel`) unconditionally, drops the late result. Local jobs stop only if the feature registered a cancel hook (Vectorize does).
 
 ## 3. How a schema becomes controls (`Controls.tsx`)

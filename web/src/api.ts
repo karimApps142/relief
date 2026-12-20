@@ -325,6 +325,23 @@ export async function runFeature(
   return data as RunRecord
 }
 
+// Live re-tune of a Clay-mode relief job: final=false → quick shaded preview only;
+// final=true → full heightmap + shaded + STL and the updated record. 409 = busy, retry later.
+export class BusyError extends Error {}
+export async function retuneRelief(
+  job: string, params: Record<string, any>, final: boolean,
+): Promise<{ artifacts: Record<string, string> } & Partial<RunRecord>> {
+  const fd = new FormData()
+  fd.append('job', job)
+  fd.append('params', JSON.stringify(params))
+  fd.append('final', final ? '1' : '0')
+  const r = await fetch('/api/relief/retune', { method: 'POST', body: fd })
+  const data = await r.json().catch(() => ({}))
+  if (r.status === 409) throw new BusyError(data.error || 'busy')
+  if (!r.ok || data.error) throw new Error(data.error || `retune failed (${r.status})`)
+  return data
+}
+
 // choices may be ["a"] or [{value,label}] — normalize for rendering
 export function choiceList(choices?: Array<Choice | string> | null): Choice[] {
   return (choices || []).map((c) => (typeof c === 'string' ? { value: c, label: c } : c))

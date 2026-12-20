@@ -18,7 +18,7 @@ class ReliefFeature(Feature):
     icon = "box"
     est_runtime = "~5 s – 4 min"
     vram = "~2–4 GB"
-    output_kinds = ["Heightmap PNG", "STL mesh"]
+    output_kinds = ["Heightmap PNG", "STL mesh", "Shaded preview (Clay mode)"]
     params = [
         ParamSpec("mode", "select", "photo", "Mode", control="seg",
                   help="Pick by what you upload. Tap an option below for details.",
@@ -47,6 +47,36 @@ class ReliefFeature(Feature):
                   depends_on={"param": "mode", "value": "clay"},
                   help="Adds the image's medium-size shading (folds, petals, hat texture) "
                        "that the depth model smooths away."),
+        ParamSpec("clay_smooth", "number", 0.5, "Smoothness", 0.0, 1.0, 0.05, control="slider",
+                  depends_on={"param": "mode", "value": "clay"},
+                  help="Removes surface noise (skin grain, JPEG specks) while keeping carved "
+                       "edges. Raise it if faces look bumpy; lower it for sharper texture."),
+        ParamSpec("clay_pit", "number", 0.3, "Pit limiter", 0.0, 1.0, 0.05, control="slider",
+                  depends_on={"param": "mode", "value": "clay"},
+                  help="Stops dark spots (pupils, deep shadows) from carving holes. "
+                       "Higher = shallower eyes and creases."),
+        ParamSpec("clay_curve", "number", 1.0, "Height curve", 0.6, 1.6, 0.05, control="slider",
+                  depends_on={"param": "mode", "value": "clay"},
+                  help="Above 1 deepens the valleys for a bolder carve; below 1 flattens the "
+                       "relief so low areas rise."),
+        ParamSpec("ft_brightness", "number", 0, "Brightness", -100, 100, 1, control="slider", group="advanced",
+                  depends_on={"param": "mode", "value": "clay"},
+                  help="Fine tune · Raises (+) or lowers (−) the whole relief. Updates live after a result."),
+        ParamSpec("ft_contrast", "number", 0, "Contrast", -100, 100, 1, control="slider", group="advanced",
+                  depends_on={"param": "mode", "value": "clay"},
+                  help="Fine tune · Spreads heights apart around mid-height (+) or pulls them together (−). Updates live after a result."),
+        ParamSpec("ft_intensity", "number", 0, "Intensity", -100, 100, 1, control="slider", group="advanced",
+                  depends_on={"param": "mode", "value": "clay"},
+                  help="Fine tune · Scales all heights: stronger (+) or softer (−) relief. Updates live after a result."),
+        ParamSpec("ft_highlights", "number", 0, "Highlights", -100, 100, 1, control="slider", group="advanced",
+                  depends_on={"param": "mode", "value": "clay"},
+                  help="Fine tune · Lifts (+) or lowers (−) only the highest parts. Updates live after a result."),
+        ParamSpec("ft_shadows", "number", 0, "Shadows", -100, 100, 1, control="slider", group="advanced",
+                  depends_on={"param": "mode", "value": "clay"},
+                  help="Fine tune · Lifts (+) or lowers (−) only the lowest parts. Updates live after a result."),
+        ParamSpec("ft_midtones", "number", 0, "Midtones", -100, 100, 1, control="slider", group="advanced",
+                  depends_on={"param": "mode", "value": "clay"},
+                  help="Fine tune · Lifts (+) or lowers (−) only the middle heights. Updates live after a result."),
         ParamSpec("clay_res", "select", "1260", "Depth resolution", group="advanced",
                   depends_on={"param": "mode", "value": "clay"},
                   help="Working size of the single depth pass. Drops to a smaller size "

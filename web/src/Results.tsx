@@ -14,7 +14,7 @@ function kindOf(url: string): 'glb' | 'image' | 'audio' | 'mesh' {
   if (/\.(wav|mp3|flac|ogg|m4a)$/.test(u)) return 'audio'
   return 'mesh'
 }
-const ARTLABEL: Record<string, string> = { heightmap: 'Heightmap', preview3d: '3D preview', stl: 'STL mesh', image: 'Image', depth_16bit: 'Depth (16-bit)', depth_preview: 'Depth preview', normal: 'Normal map', relief_heat: 'Heat map', depth_heat: 'Heat map', heat3d: '3D heat map', audio: 'Speech', depth_map: 'Depth map', relief_16bit: 'Relief (16-bit)', svg: 'SVG (CNC-ready)', svg_original: 'SVG (model original)' }
+const ARTLABEL: Record<string, string> = { shaded: 'Shaded preview', heightmap: 'Heightmap', preview3d: '3D preview', stl: 'STL mesh', image: 'Image', depth_16bit: 'Depth (16-bit)', depth_preview: 'Depth preview', normal: 'Normal map', relief_heat: 'Heat map', depth_heat: 'Heat map', heat3d: '3D heat map', audio: 'Speech', depth_map: 'Depth map', relief_16bit: 'Relief (16-bit)', svg: 'SVG (CNC-ready)', svg_original: 'SVG (model original)' }
 
 function ArtifactCard({ name, url }: { name: string; url: string }) {
   const kind = kindOf(url)
@@ -323,6 +323,7 @@ function ResultsBody({ s }: { s: Studio }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 24, padding: '0 10px', borderRadius: 99, background: 'var(--hf-success-dim)', color: 'var(--hf-success)', font: '600 11px var(--hf-font-sans)' }}><Icon name="check" size={12} sw={3} />Complete</span>
         <span style={{ font: '500 12px var(--hf-font-mono)', color: 'var(--hf-text-tertiary)' }}>took {fmtDur(meta.duration_s)}</span>
+        {s.tuning && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 24, padding: '0 10px', borderRadius: 99, background: 'var(--hf-surface-2)', color: 'var(--hf-text-secondary)', font: '600 11px var(--hf-font-sans)' }}><span style={{ width: 7, height: 7, borderRadius: 99, background: 'var(--hf-live)', animation: 'rs-pulse 1.6s var(--hf-ease-out) infinite' }} />Updating…</span>}
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
           <button onClick={s.generate} style={{ height: 34, padding: '0 14px', borderRadius: 10, border: '1px solid var(--hf-border)', background: 'var(--hf-surface-1)', color: 'var(--hf-text-primary)', font: '600 13px var(--hf-font-sans)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}><Icon name="rerun" size={15} />Re-run</button>
         </div>

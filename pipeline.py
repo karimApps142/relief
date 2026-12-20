@@ -56,6 +56,16 @@ class ReliefParams:
     clay_detail: float = 0.5        # strength of the mid-scale shading transfer
     clay_profile: str = "full"      # full | high_speed (gamma 1.2 lift inside the subject)
     clay_res: int = 1260            # single-pass DA-V2-L resolution (falls back on OOM)
+    clay_smooth: float = 0.5        # surface-noise removal (denoise + coring + smoothing passes)
+    clay_pit: float = 0.3           # limit how deep dark spots (pupils, shadows) carve
+    clay_curve: float = 1.0         # height curve: >1 deeper valleys, <1 flatter
+    # geometry fine tune (relief_clay.fine_tune), each -100..100, 0 = off
+    ft_brightness: float = 0.0
+    ft_contrast: float = 0.0
+    ft_intensity: float = 0.0
+    ft_highlights: float = 0.0
+    ft_shadows: float = 0.0
+    ft_midtones: float = 0.0
     # --- legacy fields (ignored by the tiled engine; kept so service.py / app_gradio
     #     don't break). Detail now comes from tiling, not these. ---
     normals: str = "marigold"
@@ -108,6 +118,18 @@ def _generate_relief(image_path, out_dir, params, be):
         height, mask = _clay_height(image_path, image, params, be)
     else:
         height, mask = _photo_height(image_path, image, params, be)
+    return _export_relief(height, mask, out, params)
+
+
+def _export_relief(height, mask, out, params):
+    """16-bit heightmap PNG (+ shaded render in clay mode) + optional heat map + STL
+    (+ preview GLB). Returns {artifact: path}."""
+    import relief_progress
+    shaded_path = None
+    if getattr(params, "mode", "photo") == "clay":
+        import relief_clay
+        shaded_path = out / "relief_shaded.png"
+        cv2.imwrite(str(shaded_path), cv2.cvtColor(relief_clay.shade(height), cv2.COLOR_RGB2BGR))
 
     # 3. export 16-bit (no renormalize — keep the shallow base/range we built)
     height16 = rc.to_heightmap_16bit(height, normalize=False)
@@ -136,6 +158,8 @@ def _generate_relief(image_path, out_dir, params, be):
     mesh.export(str(stl_path))
 
     arts = {"heightmap": str(png_path), "stl": str(stl_path)}
+    if shaded_path is not None:
+        arts = {"shaded": str(shaded_path), **arts}
 
     # lightweight downsampled GLB for the in-browser 3D viewer (skipped on the lean path)
     if getattr(params, "make_preview", True):
@@ -231,31 +255,75 @@ def _clay_depth(image, params, be):
             print(f"[relief] clay depth at {res}px ran out of VRAM, retrying at {sizes[i + 1]}px")
 
 
-def _clay_height(image_path, image, params, be):
-    """Clay-render mode: one high-res depth pass fused with the image's own shading
-    (relief_clay). The depth is cached like photo mode so the clay sliders re-tune
-    instantly. Returns (height, mask)."""
+def _clay_inputs(image_path, image, params, be):
+    """Depth (one DA-V2-L pass) + optional AI mask for clay mode, cached on (image, res)
+    so slider changes and live retunes reuse them without touching the GPU."""
     import relief_progress
     import relief_clay
-    relief_progress.phase(0)
     try:
-        ckey = (image_path, os.path.getmtime(image_path), "clay", int(params.clay_res))
+        ckey = (str(image_path), os.path.getmtime(image_path), "clay", int(params.clay_res))
     except OSError:
         ckey = None
     cache = _RAW_CACHE.get(ckey, {}) if ckey is not None else {}
     if "depth" not in cache:
         cache["depth"] = _clay_depth(image, params, be)
     relief_progress.tick_tile(9999)
-    rgb = np.asarray(image)
     # AI mask only when the image has no black background to cut the silhouette from
     if "mask" not in cache:
-        cache["mask"] = None if relief_clay.has_black_background(rgb) \
+        cache["mask"] = None if relief_clay.has_black_background(np.asarray(image)) \
             else be.remove_background(image)
     if ckey is not None:
         _RAW_CACHE.clear(); _RAW_CACHE[ckey] = cache
+    return cache["depth"], cache["mask"]
 
+
+def _clay_fuse(rgb, depth, mask, params):
+    import relief_clay
+    return relief_clay.clay_relief_heightmap(
+        rgb, depth, mask=mask, mix=float(params.clay_mix), detail=float(params.clay_detail),
+        profile=params.clay_profile, smooth=float(getattr(params, "clay_smooth", 0.5)),
+        pit=float(getattr(params, "clay_pit", 0.3)), curve=float(getattr(params, "clay_curve", 1.0)),
+        tune={k: float(getattr(params, "ft_" + k, 0.0) or 0.0) for k in relief_clay.FINE_TUNE_KEYS})
+
+
+def _clay_height(image_path, image, params, be):
+    """Clay-render mode: one high-res depth pass fused with the image's own shading
+    (relief_clay). Returns (height, mask)."""
+    import relief_progress
+    relief_progress.phase(0)
+    depth, mask = _clay_inputs(image_path, image, params, be)
     relief_progress.phase(1)
-    height, sil = relief_clay.clay_relief_heightmap(
-        rgb, cache["depth"], mask=cache["mask"], mix=float(params.clay_mix),
-        detail=float(params.clay_detail), profile=params.clay_profile)
+    height, sil = _clay_fuse(np.asarray(image), depth, mask, params)
     return height, sil.astype(np.float32)
+
+
+LIVE_MAX = 800   # live retune preview size (long side, px)
+
+
+def clay_retune(image_path, out_dir, params, backend="auto", final=False):
+    """Re-run only the clay fusion for an existing job (depth comes from the cache, or one
+    new pass on a cache miss). final=False: a quick shaded preview at LIVE_MAX px, written
+    over relief_shaded.png. final=True: full-res heightmap + shaded + STL, like a run.
+    Returns {artifact: path}."""
+    from backends import get_backend
+    import relief_clay
+    be = get_backend(backend)
+    out = Path(out_dir)
+    image = Image.open(image_path).convert("RGB")
+    depth, mask = _clay_inputs(image_path, image, params, be)
+    rgb = np.asarray(image)
+    if not final:
+        H, W = rgb.shape[:2]
+        k = min(1.0, LIVE_MAX / max(H, W))
+        if k < 1.0:
+            size = (max(1, round(W * k)), max(1, round(H * k)))
+            rgb = cv2.resize(rgb, size, interpolation=cv2.INTER_AREA)
+            depth = cv2.resize(np.asarray(depth, np.float32), size, interpolation=cv2.INTER_AREA)
+            if mask is not None:
+                mask = cv2.resize(np.asarray(mask, np.float32), size, interpolation=cv2.INTER_AREA)
+        height, _ = _clay_fuse(rgb, depth, mask, params)
+        shaded = out / "relief_shaded.png"
+        cv2.imwrite(str(shaded), cv2.cvtColor(relief_clay.shade(height), cv2.COLOR_RGB2BGR))
+        return {"shaded": str(shaded)}
+    height, sil = _clay_fuse(rgb, depth, mask, params)
+    return _export_relief(height, sil.astype(np.float32), out, params)

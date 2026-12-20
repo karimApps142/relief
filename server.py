@@ -512,6 +512,70 @@ async def _run_job(feat, fid, job, raw, file, file2):
     return record
 
 
+_RETUNE_LOCK = threading.Lock()
+
+
+@app.post("/api/relief/retune")
+async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: str = Form("0")):
+    """Live re-tune of a Clay-mode relief job: re-runs only the clay fusion on the cached
+    depth and overwrites that job's files. final=0 -> quick shaded preview; final=1 ->
+    full heightmap + shaded + STL, and the job's record is updated."""
+    if not re.fullmatch(r"[0-9a-f]{6,32}", job or ""):
+        raise HTTPException(400, "bad job id")
+    out_dir = OUT_ROOT / job
+    try:
+        rec = json.loads((out_dir / "job.json").read_text())
+    except Exception:
+        raise HTTPException(404, "job not found")
+    if rec.get("feature") != "relief":
+        raise HTTPException(400, "not a relief job")
+    inp = next((p for p in sorted(out_dir.glob("input_*"))
+                if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+    if inp is None:
+        raise HTTPException(404, "job input image not found")
+    try:
+        raw = json.loads(params or "{}")
+    except json.JSONDecodeError:
+        raise HTTPException(400, "params must be a JSON object")
+    if _CURRENT is not None:
+        return JSONResponse(status_code=409, content={"error": "The box is busy with another job."})
+    if not _RETUNE_LOCK.acquire(blocking=False):
+        return JSONResponse(status_code=409, content={"error": "retune in progress"})
+    feat = REGISTRY["relief"]
+    coerced = feat.coerce({**raw, "mode": "clay"})
+    is_final = final in ("1", "true", "yes")
+
+    def _work():
+        from pipeline import ReliefParams, clay_retune
+        fields = ReliefParams.__dataclass_fields__
+        rp = ReliefParams(**{k: v for k, v in coerced.items() if k in fields})
+        rp.clay_res = int(rp.clay_res or 1260)
+        rp.colormap, rp.make_preview, rp.surface_smooth = "off", False, 0.0
+        return clay_retune(str(inp), str(out_dir), rp, backend="auto", final=is_final)
+
+    t0 = time.monotonic()
+    try:
+        arts = await run_in_threadpool(_work)
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": f"{type(e).__name__}: {e}"})
+    finally:
+        _RETUNE_LOCK.release()
+    v = int(time.time() * 1000)
+    urls = {k: f"/api/jobs/{job}/{Path(p).name}?v={v}" for k, p in arts.items()}
+    if not is_final:
+        return {"artifacts": urls}
+    rec["artifacts"] = {k: f"/api/jobs/{job}/{Path(p).name}" for k, p in arts.items()}
+    meta = rec.get("meta") or {}
+    meta["params"] = {**(meta.get("params") or {}), **coerced}
+    rec["meta"] = meta
+    try:
+        (out_dir / "job.json").write_text(json.dumps(rec))
+    except Exception:
+        pass
+    print(f"[retune] relief {job} in {_fmt_secs(time.monotonic() - t0)}", flush=True)
+    return {**rec, "artifacts": urls}
+
+
 # Explicit types: FileResponse guesses from Python's mimetypes, which on Windows reads the
 # registry and can map .svg to text/xml or nothing. An <img> then shows a blank SVG.
 _MEDIA_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",

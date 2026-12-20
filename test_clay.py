@@ -92,4 +92,70 @@ assert names["tile_detail"].depends_on == {"param": "mode", "value": "photo"}
 c = f.coerce({"mode": "clay", "clay_res": "999"})
 assert c["clay_res"] == "1260" and c["mode"] == "clay"
 print("9 schema ok")
+# 10. smoothness removes fine noise but keeps the form
+rng = np.random.default_rng(0)
+noisy = np.clip(gray + np.where(inside, rng.normal(0, 0.03, gray.shape), 0), 0, 1)
+noisy[~inside] = 0
+nrgb = (np.repeat(noisy[..., None], 3, -1) * 255).astype(np.uint8)
+def grain(hm):
+    core = sil & (rcl.edge_protection(sil) > 0.99)
+    return float(np.abs(hm - cv2.GaussianBlur(hm, (0, 0), 1.0))[core].mean())
+rough, _ = rcl.clay_relief_heightmap(nrgb, depth, smooth=0.0)
+clean, _ = rcl.clay_relief_heightmap(nrgb, depth, smooth=0.8)
+assert grain(clean) < 0.7 * grain(rough), (grain(rough), grain(clean))
+assert abs(clean[sil].mean() - rough[sil].mean()) < 0.08
+print(f"10 smoothness ok (grain {grain(rough):.5f} -> {grain(clean):.5f})")
+
+# 11. the summit is not clipped flat (the top 0.1 % used to be cut off)
+clipped = int((h >= 1.0).sum())
+def top_spread(x):
+    return float(x[sil].max() - np.percentile(x[sil], 99.5))
+g0 = rcl.despeckle(rcl.brightness(rgb)); e0 = rcl.exterior_black(g0)
+dn = rcl._normalize_depth(rcl.level_depth(depth.astype(np.float32), g0, e0, sil), e0, sil)
+spread = top_spread(h)
+assert clipped <= 3 and spread > 0.1 * top_spread(dn), (clipped, spread, top_spread(dn))
+print(f"11 no flat summit (clipped {clipped} px, top-0.5% spread {spread:.4f})")
+
+# 12. fine tune: neutral = no-op; brightness lifts; highlights only move the top;
+#     soft roll-off keeps peaks below 1 instead of a clipped plateau; background stays 0
+z = {k: 0 for k in rcl.FINE_TUNE_KEYS}
+assert np.array_equal(rcl.fine_tune(h, sil, **z), h)
+up = rcl.fine_tune(h, sil, brightness=40)
+assert up[sil].mean() > h[sil].mean() and np.all(up[~sil] == 0)
+hi = rcl.fine_tune(h, sil, highlights=60)
+low = sil & (h < 0.3)
+assert np.allclose(hi[low], h[low], atol=1e-6) and hi[sil & (h > 0.8)].mean() > h[sil & (h > 0.8)].mean()
+mod = rcl.fine_tune(h, sil, intensity=30)          # realistic push: summit keeps its slope
+assert mod.max() <= 1.0 and top_spread(mod) > 0.1 * top_spread(h)
+big = rcl.fine_tune(h, sil, intensity=100)         # extreme push: compressed, never reordered
+o = np.argsort(h[sil])
+assert big.max() <= 1.0 and np.all(np.diff(big[sil][o]) >= -1e-6)
+print("12 fine tune ok")
+
+# 13. clay_retune: live = small shaded preview only; final = full set, same size as input
+from pipeline import clay_retune
+live = clay_retune("out/clay_input.png", "out/clay", rp, backend="lite", final=False)
+assert set(live) == {"shaded"} and cv2.imread(live["shaded"]).shape[:2] == (H, W)
+rp3 = ReliefParams(mode="clay", ft_contrast=30, colormap="off", make_preview=False)
+fin = clay_retune("out/clay_input.png", "out/clay", rp3, backend="lite", final=True)
+assert {"shaded", "heightmap", "stl"} <= set(fin)
+assert cv2.imread(fin["heightmap"], cv2.IMREAD_UNCHANGED).shape == (H, W)
+print("13 retune ok")
+
+# 14. /api/relief/retune over HTTP: run a clay job, then live + final retunes
+from fastapi.testclient import TestClient
+import json, server
+c = TestClient(server.app)
+with open("out/clay_input.png", "rb") as fh:
+    r = c.post("/api/features/relief/run", files={"file": ("clay.png", fh, "image/png")},
+               data={"params": json.dumps({"mode": "clay"})})
+rec = r.json(); assert "shaded" in rec["artifacts"], rec
+r = c.post("/api/relief/retune", data={"job": rec["job"], "params": json.dumps({"clay_smooth": 0.9}), "final": "0"})
+assert r.status_code == 200 and set(r.json()["artifacts"]) == {"shaded"}, r.text
+assert c.get(r.json()["artifacts"]["shaded"]).status_code == 200
+r = c.post("/api/relief/retune", data={"job": rec["job"], "params": json.dumps({"ft_brightness": 20}), "final": "1"})
+d = r.json(); assert r.status_code == 200 and d["meta"]["params"]["ft_brightness"] == 20, r.text
+assert c.post("/api/relief/retune", data={"job": "../etc", "params": "{}"}).status_code == 400
+assert c.post("/api/relief/retune", data={"job": "deadbeef0000", "params": "{}"}).status_code == 404
+print("14 retune route ok")
 print("ALL CLAY TESTS PASSED")

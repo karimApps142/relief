@@ -7,7 +7,7 @@ import {
   getFeatures, getProgress, getSystem, getJobs, getModelsStatus, modelsDownload, cancelRun,
   getComfyStatus, comfyInstall, comfyDownload, comfyStart, comfyRestart, comfyInterrupt,
   comfyInstallKrea2Edit,
-  runFeature, fmtDur,
+  runFeature, fmtDur, retuneRelief, BusyError,
 } from './api'
 
 export type RunState = 'idle' | 'submitting' | 'running' | 'result' | 'error'
@@ -217,6 +217,67 @@ export function useStudio() {
     fn().then(refreshComfy).catch(() => {})
   }, [refreshComfy])
 
+  // ---- live re-tune (relief, Clay mode): slider changes re-render the result in place ----
+  // Live keys re-render a quick shaded preview (~0.3 s); ~0.9 s after the last change the
+  // full heightmap + STL are rebuilt so downloads always match the sliders.
+  const [tuning, setTuning] = useState(false)
+  const valuesRef = useRef(values)
+  valuesRef.current = values
+  const tune = useRef({ job: '', live: '', final: '', busy: false, pendLive: false, pendFinal: false,
+    tLive: 0 as any, tFinal: 0 as any })
+  const CLAY_LIVE = ['clay_mix', 'clay_detail', 'clay_profile', 'clay_smooth', 'clay_pit', 'clay_curve',
+    'ft_brightness', 'ft_contrast', 'ft_intensity', 'ft_highlights', 'ft_shadows', 'ft_midtones']
+  const CLAY_FINAL = [...CLAY_LIVE, 'relief_depth_mm', 'pixel_mm']
+  const keyOf = (v: Record<string, any>, keys: string[]) => JSON.stringify(keys.map((k) => v?.[k]))
+
+  const sendTune = useCallback(async (final: boolean) => {
+    const t = tune.current
+    if (t.busy) { if (final) t.pendFinal = true; else t.pendLive = true; return }
+    const job = t.job
+    const v = { ...(valuesRef.current['relief'] || {}) }
+    t.busy = true; setTuning(true)
+    let retry = false
+    try {
+      const r = await retuneRelief(job, v, final)
+      if (tune.current.job !== job) return
+      if (final) {
+        t.final = keyOf(v, CLAY_FINAL); t.live = keyOf(v, CLAY_LIVE)
+        setRecord((rec) => (rec && rec.job === job ? { ...rec, ...r, input: rec.input } as RunRecord : rec))
+        refreshJobs()
+      } else {
+        t.live = keyOf(v, CLAY_LIVE)
+        setRecord((rec) => (rec && rec.job === job ? { ...rec, artifacts: { ...rec.artifacts, ...r.artifacts } } : rec))
+      }
+    } catch (e: any) {
+      if (e instanceof BusyError) retry = true
+      else addToast('danger', `Live update failed: ${e.message || e}`)
+    } finally {
+      t.busy = false
+      if (retry) { if (final) t.pendFinal = true; else t.pendLive = true; setTimeout(() => sendTune(final), 400) }
+      else if (t.pendLive) { t.pendLive = false; sendTune(false) }
+      else if (t.pendFinal) { t.pendFinal = false; sendTune(true) }
+      if (!t.busy) setTuning(false)
+    }
+  }, [addToast, refreshJobs])
+
+  useEffect(() => {
+    const t = tune.current
+    const v = values['relief']
+    const rec = record
+    const ok = activeId === 'relief' && runState === 'result' && !!rec && rec.feature === 'relief'
+      && rec.meta?.params?.mode === 'clay' && v?.mode === 'clay'
+    if (!ok || !rec) { t.job = ''; return }
+    if (t.job !== rec.job) {               // a new result: its own settings are the baseline
+      const base = { ...v, ...rec.meta.params }
+      t.job = rec.job; t.live = keyOf(base, CLAY_LIVE); t.final = keyOf(base, CLAY_FINAL)
+      t.pendLive = t.pendFinal = false
+    }
+    const liveChanged = keyOf(v, CLAY_LIVE) !== t.live
+    const finalChanged = keyOf(v, CLAY_FINAL) !== t.final
+    if (liveChanged) { clearTimeout(t.tLive); t.tLive = setTimeout(() => sendTune(false), 120) }
+    if (finalChanged) { clearTimeout(t.tFinal); t.tFinal = setTimeout(() => sendTune(true), 900) }
+  }, [values, record, activeId, runState, sendTune])
+
   const rerun = useCallback((rec: RunRecord) => {
     setActiveId(rec.feature); setRunState('idle'); setRecord(null); setError(''); setProgress(null)
     if (rec.meta?.params) setValues((s) => ({ ...s, [rec.feature]: { ...s[rec.feature], ...rec.meta.params } }))
@@ -227,7 +288,7 @@ export function useStudio() {
     file: files[activeId] || null, preview: previews[activeId] || '',
     file2: files2[activeId] || null, preview2: previews2[activeId] || '',
     advancedOpen, setAdvancedOpen, historyOpen, setHistoryOpen, sysOpen, setSysOpen,
-    runState, record, error, progress, elapsed, running, live, watching, watch, watchCancel,
+    runState, record, error, progress, elapsed, running, live, watching, watch, watchCancel, tuning,
     comfy, models, system, jobs, toasts, bootErr,
     selectFeature, setVal, onUpload, onUpload2, generate, cancel, downloadWeights, doComfy, rerun, addToast,
   }

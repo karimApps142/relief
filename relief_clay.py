@@ -7,16 +7,21 @@ hat texture, eye sockets). A monocular depth model only recovers the broad form 
 smooths that shading away, so here depth gives the form and the image's own brightness
 gives the carved detail. Steps (all CPU, numpy + OpenCV):
 
-  1. brightness map (mean RGB) with isolated-speck cleanup
+  1. brightness map (mean RGB) with isolated-speck cleanup, then an edge-preserving
+     (guided-filter) denoise whose strength follows `smooth`
   2. silhouette = everything not in the black background connected to the image border
      (falls back to an AI mask when the image has no black background)
   3. level the depth: remove the tilt of the background plane, then the residual slope
      along the subject's bright outer band
-  4. mix: (1 - mix) * depth + mix * brightness, background forced to 0 (crisp outline)
-  5. small extra lift on broad convex areas
-  6. a few passes of edge-preserving (Perona-Malik) smoothing
-  7. detail transfer: add the image's mid-scale shading that the depth is missing
-  8. optional "high speed" profile: gamma lift inside the subject
+  4. shading detail: brightness minus its broad lighting (only what is finer than size/40),
+     fine ripples below a threshold removed (coring: skin grain, JPEG noise), dark dips
+     limited (`pit`: pupils and cast shadows would otherwise carve deep holes)
+  5. height = depth + mix * shading detail, background forced to 0 (crisp outline)
+  6. small extra lift on broad convex areas
+  7. edge-preserving (Perona-Malik) smoothing; more passes with higher `smooth`
+  8. detail transfer: add the image's mid-scale shading that the depth is missing
+  9. optional "high speed" profile (gamma lift), rescale so the true top is 1 (no flat
+     clipped tips), then an optional height curve
   Every step except the mix fades out near the outline (edge_protection), so the
   silhouette edge stays clean.
 
@@ -124,6 +129,12 @@ def level_depth(d, g, exterior, sil):
     return d
 
 
+def _top(h, sil):
+    """Highest point of the subject, lightly blurred so one stray pixel can't set it.
+    A percentile would clip the real summit (the nose tip is the top 0.1 %) flat."""
+    return float(_blur(h, 2.0)[sil].max())
+
+
 def _normalize_depth(d, exterior, sil):
     """Background plane -> 0, subject top -> 1. Keeps the step between plate and subject
     (normalizing inside the subject alone would sink its lowest parts into the plate)."""
@@ -131,8 +142,46 @@ def _normalize_depth(d, exterior, sil):
         lo = float(np.median(d[exterior]))
     else:
         lo = float(np.percentile(d[sil], 0.5))
-    hi = float(np.percentile(d[sil], 99.8))
+    hi = _top(d, sil)
     return np.clip((d - lo) / max(hi - lo, 1e-8), 0.0, 1.0).astype(np.float32)
+
+
+def guided_filter(I, p, r, eps):
+    """He et al. guided filter (box-filter form): edge-preserving smoothing of p guided by I."""
+    k = (2 * int(r) + 1, 2 * int(r) + 1)
+    mean_I, mean_p = cv2.boxFilter(I, -1, k), cv2.boxFilter(p, -1, k)
+    cov_Ip = cv2.boxFilter(I * p, -1, k) - mean_I * mean_p
+    var_I = cv2.boxFilter(I * I, -1, k) - mean_I * mean_I
+    a = cov_Ip / (var_I + eps)
+    b = mean_p - a * mean_I
+    return cv2.boxFilter(a, -1, k) * I + cv2.boxFilter(b, -1, k)
+
+
+def _masked_blur(x, m, sigma):
+    return _blur(x * m, sigma) / np.maximum(_blur(m, sigma), 1e-6)
+
+
+def denoise_brightness(g, smooth):
+    """Edge-preserving denoise: removes skin grain and JPEG noise, keeps carved edges."""
+    if smooth <= 0:
+        return g
+    size = max(g.shape)
+    r = max(1, round(size / 500 * (1 + 4 * smooth)))
+    return guided_filter(g, g, r, (0.005 + 0.04 * smooth) ** 2).astype(np.float32)
+
+
+def shading_detail(gc, sil, smooth=0.5, pit=0.3):
+    """The image's shading with its broad lighting removed (only what is finer than
+    size/40), small fine ripples cored away and dark dips limited."""
+    m = sil.astype(np.float32)
+    size = max(gc.shape)
+    s_small, s_large = max(size / 200.0, 1.0), max(size / 40.0, 2.0)
+    detail = gc - _masked_blur(gc, m, s_large)
+    fine = gc - _masked_blur(gc, m, s_small)
+    t = 0.003 + 0.015 * smooth
+    cored = np.sign(fine) * np.maximum(np.abs(fine) - t, 0.0)
+    detail = detail - fine + cored
+    return np.where(detail < 0, detail * (1.0 - pit), detail).astype(np.float32)
 
 
 def convex_lift(h, sil, prot, amount=0.05):
@@ -193,11 +242,53 @@ def high_speed_profile(h, sil, prot, gamma=1.2):
     return h + (lifted - h) * prot
 
 
+def soft_top(v, knee=0.85):
+    """Fit values into [0, 1] without a clipped plateau: unchanged if the peak is <= 1,
+    else everything above `knee` is compressed by a smooth rational curve (slope 1 at the
+    knee) chosen so the peak lands exactly on 1. Order and slopes above the knee are kept."""
+    v = np.maximum(v, 0.0).astype(np.float32)
+    peak = float(v.max()) if v.size else 0.0
+    if peak <= 1.0:
+        return v
+    factor = (peak - 1.0) / ((1.0 - knee) * (peak - knee))
+    over = v > knee
+    e = v[over] - knee
+    v[over] = np.minimum(knee + e / (1.0 + factor * e), 1.0)
+    return v
+
+
+FINE_TUNE_KEYS = ("brightness", "contrast", "intensity", "highlights", "shadows", "midtones")
+
+
+def _smooth_range(a, b, x):
+    return _smoothstep(np.clip((x - a) / (b - a), 0.0, 1.0))
+
+
+def fine_tune(h, sil, brightness=0, contrast=0, intensity=0, highlights=0, shadows=0,
+              midtones=0):
+    """Tonal 'geometry fine tune' on the finished height, each control -100..100:
+    contrast around mid-height, brightness = overall lift, intensity = overall scale,
+    shadows / midtones / highlights = lift of the low / middle / high heights only.
+    Values pushed past the top roll off softly (no flat clipped plateaus); the
+    background stays 0."""
+    if not any((brightness, contrast, intensity, highlights, shadows, midtones)):
+        return h
+    v = (h - 0.5) * (1.0 + contrast / 100.0) + 0.5
+    v = (v + brightness / 255.0) * (1.0 + intensity / 100.0)
+    v += (shadows / 255.0) * (1.0 - _smooth_range(0.10, 0.45, h))
+    v += (highlights / 255.0) * _smooth_range(0.55, 0.90, h)
+    v += (midtones / 255.0) * np.maximum(0.0, 1.0 - np.abs(h - 0.5) * 2.0)
+    return np.where(sil, soft_top(v), 0.0).astype(np.float32)
+
+
 def clay_relief_heightmap(rgb, depth, mask=None, mix=0.25, detail=0.5, profile="full",
-                          lift=0.05, smooth_iters=5):
+                          smooth=0.5, pit=0.3, curve=1.0, lift=0.05, tune=None):
     """Full clay-render pipeline. `rgb` uint8 HxWx3; `depth` any-size float map with
     near = high; `mask` optional soft subject mask (used only when the image has no
-    black background). Returns (height float32 [0,1] with background 0, silhouette)."""
+    black background). `smooth` 0..1 removes surface noise, `pit` 0..1 limits how deep
+    dark spots carve, `curve` >1 deepens / <1 flattens the height curve; `tune` =
+    optional dict of fine_tune() controls (FINE_TUNE_KEYS, -100..100).
+    Returns (height float32 [0,1] with background 0, silhouette)."""
     rgb = np.asarray(rgb)
     H, W = rgb.shape[:2]
     g = despeckle(brightness(rgb))
@@ -220,15 +311,40 @@ def clay_relief_heightmap(rgb, depth, mask=None, mix=0.25, detail=0.5, profile="
         d = cv2.resize(d, (W, H), interpolation=cv2.INTER_LINEAR)
     d = _normalize_depth(level_depth(d, g, exterior, sil), exterior, sil)
 
-    h = (1.0 - mix) * d + mix * g
+    gc = denoise_brightness(g, smooth)
+    h = d + mix * 1.2 * shading_detail(gc, sil, smooth, pit)
     h[~sil] = 0.0
     prot = edge_protection(sil)
     h = convex_lift(h, sil, prot, lift)
     h[~sil] = 0.0
-    h = edge_preserving_smooth(h, prot, smooth_iters)
+    h = edge_preserving_smooth(h, prot, iters=int(round(5 + 15 * smooth)))
     h[~sil] = 0.0
-    h = detail_transfer(h, g, sil, prot, detail)
+    h = detail_transfer(h, gc, sil, prot, detail)
     if profile == "high_speed":
         h = high_speed_profile(h, sil, prot)
     h[~sil] = 0.0
-    return np.clip(h, 0.0, 1.0).astype(np.float32), sil
+    h = np.where(sil, soft_top(h / max(_top(h, sil), 1e-6), knee=0.95), 0.0)
+    if curve != 1.0:
+        h = np.power(h, float(curve))
+    if tune:
+        h = fine_tune(h, sil, **{k: float(tune.get(k, 0) or 0) for k in FINE_TUNE_KEYS})
+    return h.astype(np.float32), sil
+
+
+def shade(height, depth_ratio=0.06, tint=(0.86, 0.62, 0.36)):
+    """Lit render of a heightmap for on-screen judging (RGB uint8, warm clay tone).
+    `depth_ratio` = relief height as a fraction of the plate width."""
+    h = np.asarray(height, np.float32)
+    z = h * depth_ratio * max(h.shape)
+    gy, gx = np.gradient(z)
+    n = np.dstack([-gx, -gy, np.ones_like(z)])
+    n /= np.linalg.norm(n, axis=2, keepdims=True)
+    L = np.array([-0.45, -0.55, 0.70], np.float32)
+    L /= np.linalg.norm(L)
+    half = L + np.array([0, 0, 1.0], np.float32)
+    half /= np.linalg.norm(half)
+    diffuse = np.clip((n * L).sum(2), 0, 1)
+    spec = np.clip((n * half).sum(2), 0, 1) ** 40
+    c = 0.18 + 0.72 * diffuse
+    img = np.dstack([c * tint[0], c * tint[1], c * tint[2]]) + spec[..., None] * 0.35
+    return (np.clip(img, 0, 1) * 255).astype(np.uint8)
