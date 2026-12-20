@@ -46,6 +46,7 @@ export type RunMeta = {
   model: string
   seed: number | null
   params: Record<string, any>
+  input_width?: number     // relief: uploaded image width (plate mm = input_width × pixel_mm)
   notice?: string | null   // feature warning about this result (e.g. Vectorize stopped early)
 }
 export type RunRecord = {

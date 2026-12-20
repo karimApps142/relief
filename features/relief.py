@@ -124,7 +124,21 @@ class ReliefFeature(Feature):
         ParamSpec("relief_depth_mm", "number", 8.0, "Relief depth", 2, 20, 0.5, control="slider",
                   suffix=" mm", help="Physical carve depth of the relief."),
         ParamSpec("pixel_mm", "number", 0.1, "Pixel size", 0.02, 0.5, 0.01, control="slider",
-                  suffix=" mm/px", help="Real-world size of one pixel → sets STL dimensions."),
+                  suffix=" mm/px", help="Real-world size of one pixel of the uploaded image → sets "
+                                        "the plate size. Output size does not change it."),
+        ParamSpec("out_size", "select", "original", "Output size", control="seg",
+                  help="Pixel size of the heightmap PNG (long side). The plate keeps the same mm size; "
+                       "only the detail per mm changes. Tap an option for details.",
+                  choices=[{"value": "original", "label": "Original",
+                            "desc": "Same pixels as the uploaded image. Fastest."},
+                           {"value": "2k", "label": "2K",
+                            "desc": "2048 px long side. Smoother curves and finer tool paths."},
+                           {"value": "4k", "label": "4K",
+                            "desc": "4096 px long side, for large plates and fine finishing passes. "
+                                    "Slower, and each live update is rebuilt at 4K. The STL is capped "
+                                    "at 2048 px (a 4K STL would be about 1.6 GB); use the PNG in your "
+                                    "CAM software for full detail. Clay mode re-fuses the image's "
+                                    "shading at 4K. For truly new detail, upscale the image first."}]),
     ]
 
     def run(self, inputs, params, out_dir):

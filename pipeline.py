@@ -55,6 +55,7 @@ class ReliefParams:
     clay_mix: float = 0.25          # share of image brightness mixed into the height
     clay_detail: float = 0.5        # strength of the mid-scale shading transfer
     clay_profile: str = "full"      # full | high_speed (gamma 1.2 lift inside the subject)
+    out_size: str = "original"     # heightmap size: original | 2k | 4k (long side); keeps the mm size
     clay_res: int = 1260            # single-pass DA-V2-L resolution (falls back on OOM)
     clay_model: str = "v2l"         # v2l (DA-V2-L, best detail) | da3mono (DA3MONO-LARGE, Apache-2.0)
     clay_tiles: str = "off"         # off | low | medium | high: tiled DA-V2-L depth (v2l only)
@@ -118,6 +119,29 @@ def generate_relief(image_path, out_dir, params: ReliefParams = ReliefParams(),
         relief_progress.stop()
 
 
+OUT_SIZES = {"original": 0, "2k": 2048, "4k": 4096}   # long side of the heightmap
+STL_MAX = 2048        # STL long side cap: a 4K surface STL would be ~1.6 GB
+
+
+def _target_size(image, params):
+    """(W, H) of the heightmap for this run's out_size; the input size for 'original'."""
+    W, H = image.size
+    L = OUT_SIZES.get(str(getattr(params, "out_size", "original")).lower(), 0)
+    if not L or L == max(W, H):
+        return W, H
+    k = L / max(W, H)
+    return max(2, round(W * k)), max(2, round(H * k))
+
+
+def _resize(a, size, up_interp=cv2.INTER_CUBIC):
+    """Resize a float/uint8 array to size=(W, H): area-average down, `up_interp` up."""
+    a = np.asarray(a)
+    if (a.shape[1], a.shape[0]) == size:
+        return a
+    up = size[0] > a.shape[1]
+    return cv2.resize(a, size, interpolation=up_interp if up else cv2.INTER_AREA)
+
+
 def _generate_relief(image_path, out_dir, params, be):
     import relief_progress
     out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
@@ -127,13 +151,24 @@ def _generate_relief(image_path, out_dir, params, be):
         height, mask = _clay_height(image_path, image, params, be)
     else:
         height, mask = _photo_height(image_path, image, params, be)
-    return _export_relief(height, mask, out, params)
+        size = _target_size(image, params)          # photo: plain resample of the height
+        height = np.clip(_resize(np.asarray(height, np.float32), size), 0, 1)
+        if mask is not None:
+            mask = _resize(np.asarray(mask, np.float32), size, cv2.INTER_LINEAR)
+    return _export_relief(height, mask, out, params, px_mm=_px_mm(image, height, params))
 
 
-def _export_relief(height, mask, out, params):
+def _px_mm(image, height, params):
+    """mm per heightmap pixel: pixel_mm is per INPUT pixel, so the plate keeps its
+    real-world size whatever the output resolution."""
+    return float(params.pixel_mm) * image.width / max(1, height.shape[1])
+
+
+def _export_relief(height, mask, out, params, px_mm=None):
     """16-bit heightmap PNG (+ shaded render in clay mode) + optional heat map + STL
-    (+ preview GLB). Returns {artifact: path}."""
+    (+ preview GLB). Returns {artifact: path}. px_mm = mm per heightmap pixel."""
     import relief_progress
+    px = float(px_mm if px_mm is not None else params.pixel_mm)
     shaded_path = None
     if getattr(params, "mode", "photo") == "clay":
         import relief_clay
@@ -159,10 +194,16 @@ def _export_relief(height, mask, out, params):
 
     # 4. STL
     relief_progress.phase(2)
+    stl16, stl_px = height16, px
+    if max(height16.shape) > STL_MAX:             # keep the STL usable; the PNG holds full res
+        k = STL_MAX / max(height16.shape)
+        stl16 = cv2.resize(height16, (max(2, round(height16.shape[1] * k)), max(2, round(height16.shape[0] * k))),
+                           interpolation=cv2.INTER_AREA)
+        stl_px = px * height16.shape[1] / stl16.shape[1]
     if params.make_solid:
-        mesh = rc.heightmap_to_solid(height16, params.relief_depth_mm, params.pixel_mm)
+        mesh = rc.heightmap_to_solid(stl16, params.relief_depth_mm, stl_px)
     else:
-        mesh = rc.heightmap_to_surface(height16, params.relief_depth_mm, params.pixel_mm)
+        mesh = rc.heightmap_to_surface(stl16, params.relief_depth_mm, stl_px)
     stl_path = out / "relief.stl"
     mesh.export(str(stl_path))
 
@@ -178,14 +219,14 @@ def _export_relief(height, mask, out, params):
         else:
             preview_path = out / "preview.glb"
             rc.heightmap_to_preview(height16, params.relief_depth_mm,
-                                    params.pixel_mm).export(str(preview_path))
+                                    px).export(str(preview_path))
             arts["preview3d"] = str(preview_path)
     if "relief3d" in arts:                       # clay: 3D view first, then the downloads
         arts = {"relief3d": arts.pop("relief3d"), **arts}
     if heat_path is not None:
         arts["relief_heat"] = str(heat_path)
         heat3d_path = out / "heat3d.glb"         # same relief, vertex-colored by the ramp
-        rc.heightmap_to_preview(height16, params.relief_depth_mm, params.pixel_mm,
+        rc.heightmap_to_preview(height16, params.relief_depth_mm, px,
                                 colormap=cmap).export(str(heat3d_path))
         arts["heat3d"] = str(heat3d_path)
     return arts
@@ -323,8 +364,19 @@ def _clay_height(image_path, image, params, be):
     relief_progress.phase(0)
     depth, mask = _clay_inputs(image_path, image, params, be)
     relief_progress.phase(1)
-    height, sil = _clay_fuse(np.asarray(image), depth, mask, params)
+    height, sil = _clay_fuse(*_clay_at_size(image, depth, mask, params), params)
     return height, sil.astype(np.float32)
+
+
+def _clay_at_size(image, depth, mask, params):
+    """rgb, depth, mask at the run's output size. The image is resampled with Lanczos,
+    so its shading (the fine detail in clay mode) is fused at the target resolution."""
+    size = _target_size(image, params)
+    rgb = _resize(np.asarray(image), size, cv2.INTER_LANCZOS4)
+    depth = _resize(np.asarray(depth, np.float32), size)
+    if mask is not None:
+        mask = _resize(np.asarray(mask, np.float32), size, cv2.INTER_LINEAR)
+    return rgb, depth, mask
 
 
 LIVE_MAX = 800   # live retune preview size (long side, px)
@@ -360,5 +412,5 @@ def clay_retune(image_path, out_dir, params, backend="auto", final=False):
             arts["relief3d"] = rc.heightmap_to_packed_png(
                 rc.to_heightmap_16bit(height, normalize=False), out / "relief3d.png", RELIEF3D_LIVE)
         return arts
-    height, sil = _clay_fuse(rgb, depth, mask, params)
-    return _export_relief(height, sil.astype(np.float32), out, params)
+    height, sil = _clay_fuse(*_clay_at_size(image, depth, mask, params), params)
+    return _export_relief(height, sil.astype(np.float32), out, params, px_mm=_px_mm(image, height, params))

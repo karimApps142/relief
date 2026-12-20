@@ -280,7 +280,7 @@ function ClayResultView({ s, rec }: { s: Studio; rec: RunRecord }) {
   const dims = /(\d+)\s*[×x]\s*(\d+)/.exec(rec.meta?.dimensions || '')
   const pixelMm = Number(v.pixel_mm ?? rec.meta?.params?.pixel_mm) || 0.1
   const depthMm = Number(v.relief_depth_mm ?? rec.meta?.params?.relief_depth_mm) || 5
-  const widthMm = dims ? Number(dims[1]) * pixelMm : 0
+  const widthMm = (Number(rec.meta?.input_width) || (dims ? Number(dims[1]) : 0)) * pixelMm
   const depthRatio = widthMm > 0 ? Math.min(0.5, depthMm / widthMm) : 0.06
   const url = rec.artifacts.relief3d || rec.artifacts.preview3d
   const changed = FT_KEYS.some((k) => Number(v[k] || 0) !== 0)

@@ -192,4 +192,31 @@ for kw in (dict(clay_model="da3mono"), dict(clay_tiles="low")):
 assert server._model_label(f, f.coerce({"mode": "clay", "clay_model": "da3mono"})) == "Depth-Anything-3 Mono-L · clay"
 assert server._model_label(f, f.coerce({"mode": "clay", "clay_tiles": "low"})).endswith("tiled low")
 print("16 model + tiling options ok")
+# 17. output size: 2K/4K heightmap keeps the plate's mm size; STL capped; fast wide blur
+import trimesh, pipeline as pl
+assert names["out_size"].default == "original"
+base = generate_relief("out/clay_input.png", "out/clay_o", ReliefParams(mode="clay", colormap="off",
+                       make_preview=False), backend="lite")
+w0 = trimesh.load(base["stl"]).bounds[:, 0]
+for size, L in (("2k", 2048), ("4k", 4096)):
+    a = generate_relief("out/clay_input.png", "out/clay_" + size, ReliefParams(mode="clay", colormap="off",
+                        make_preview=False, out_size=size), backend="lite")
+    hm = cv2.imread(a["heightmap"], cv2.IMREAD_UNCHANGED)
+    assert max(hm.shape) == L and hm.dtype == np.uint16, hm.shape
+    st = trimesh.load(a["stl"]); wb = st.bounds[:, 0]
+    assert abs((wb[1] - wb[0]) - (w0[1] - w0[0])) < 0.02 * (w0[1] - w0[0]), (wb, w0)   # same mm width
+    assert len(st.vertices) <= pl.STL_MAX ** 2 * 3                                      # capped
+ph = generate_relief("out/clay_input.png", "out/photo_2k", ReliefParams(colormap="off", make_preview=False,
+                     out_size="2k", tile_detail="off"), backend="lite")
+assert max(cv2.imread(ph["heightmap"], cv2.IMREAD_UNCHANGED).shape) == 2048
+x = np.random.default_rng(0).random((600, 500)).astype(np.float32)
+x = cv2.GaussianBlur(x, (0, 0), 3)
+for sg in (12, 40, 90):
+    ref = cv2.GaussianBlur(x, (0, 0), sg, borderType=cv2.BORDER_REPLICATE)
+    assert np.abs(rcl._blur(x, sg) - ref).max() < 0.05 * (ref.max() - ref.min()) + 1e-4, sg
+with open("out/clay_input.png", "rb") as fh:
+    r = c.post("/api/features/relief/run", files={"file": ("clay.png", fh, "image/png")},
+               data={"params": json.dumps({"mode": "clay", "out_size": "2k"})})
+m = r.json()["meta"]; assert m["input_width"] == W and m["dimensions"].startswith("2048") or m["dimensions"].endswith("2048"), m
+print("17 output size ok")
 print("ALL CLAY TESTS PASSED")

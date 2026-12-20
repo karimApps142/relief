@@ -406,7 +406,18 @@ def _build_meta(feat, coerced, artifacts, duration):
             pass
     total = sum(os.path.getsize(v) for v in artifacts.values() if os.path.exists(v))
     notice = coerced.pop("_notice", None)          # a feature's warning about this result
+    extra = {}
+    if feat.id == "relief" and img_path:           # plate width = input width x pixel_mm
+        try:                                       # (the heightmap may be 2K/4K-resampled)
+            from PIL import Image
+            inp = next(iter(sorted(Path(img_path).parent.glob("input_*"))), None)
+            if inp is not None:
+                with Image.open(inp) as im:
+                    extra["input_width"] = im.width
+        except Exception:
+            pass
     return {
+        **extra,
         "notice": notice,
         "duration_s": round(duration, 1),
         "dimensions": dims,
