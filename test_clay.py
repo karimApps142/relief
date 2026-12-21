@@ -225,4 +225,10 @@ with open("out/clay_input.png", "rb") as fh:
                data={"params": json.dumps({"mode": "clay", "out_size": "2k"})})
 m = r.json()["meta"]; assert m["input_width"] == W and m["dimensions"].startswith("2048") or m["dimensions"].endswith("2048"), m
 print("17 output size ok")
+# 18. clay prompts: built-in v2 always served; local file is optional and validated
+import clay_prompts
+r = c.get("/api/clay-prompts"); assert r.status_code == 200
+lst = r.json(); assert lst[0]["id"] == "v2" and lst[0]["source"] == "builtin" and "height" in lst[0]["text"]
+assert all(p["source"] in ("builtin", "local") and isinstance(p["text"], str) for p in lst)
+print("18 clay prompts ok")
 print("ALL CLAY TESTS PASSED")

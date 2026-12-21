@@ -529,6 +529,13 @@ async def _run_job(feat, fid, job, raw, file, file2):
 _RETUNE_LOCK = threading.Lock()
 
 
+@app.get("/api/clay-prompts")
+def clay_prompts_list():
+    """Prompts for making Clay-mode inputs: built-in + local-only (data/clay_prompts.json)."""
+    import clay_prompts
+    return clay_prompts.load()
+
+
 @app.post("/api/relief/retune")
 async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: str = Form("0")):
     """Live re-tune of a Clay-mode relief job: re-runs only the clay fusion on the cached

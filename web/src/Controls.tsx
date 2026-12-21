@@ -4,6 +4,7 @@ import type { Choice, ParamSpec, RunRecord, UploadProgress } from './api'
 import { choiceList, choiceLabel, getLoras, uploadLora, fmtDur } from './api'
 import { Button, Switch, Slider, Segmented, Select } from './ds'
 import { Icon, featureIcon } from './icons'
+import ClayPrompts from './ClayPrompts'
 
 const eyebrow: React.CSSProperties = { font: '600 11px var(--hf-font-sans)', letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--hf-text-tertiary)' }
 
@@ -500,6 +501,9 @@ export default function Controls({ s }: { s: Studio }) {
             )}
           </div>
         )}
+
+        {/* prompts for making Clay-mode inputs (relief, Clay render) */}
+        {f.id === 'relief' && effective('mode') === 'clay' && <ClayPrompts />}
 
         {/* final STL size (relief) */}
         {f.id === 'relief' && (

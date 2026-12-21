@@ -329,6 +329,13 @@ export async function runFeature(
 // Live re-tune of a Clay-mode relief job: final=false → quick shaded preview only;
 // final=true → full heightmap + shaded + STL and the updated record. 409 = busy, retry later.
 export class BusyError extends Error {}
+export type ClayPrompt = { id: string; name: string; note: string; text: string; source: 'builtin' | 'local' }
+export async function getClayPrompts(): Promise<ClayPrompt[]> {
+  const r = await fetch('/api/clay-prompts')
+  if (!r.ok) throw new Error(`HTTP ${r.status}`)
+  return r.json()
+}
+
 export async function retuneRelief(
   job: string, params: Record<string, any>, final: boolean,
 ): Promise<{ artifacts: Record<string, string> } & Partial<RunRecord>> {

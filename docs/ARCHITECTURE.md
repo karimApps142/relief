@@ -179,6 +179,7 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 | GET | `/api/features` | `list_features` → schemas |
 | POST | `/api/features/{fid}/run` | `run_feature`; multipart `file`, `file2`, `params`; 500 → `{job, error}` |
 | GET | `/api/progress` | `progress`; `engine` comfy/local, `preview`, `job` (the running job for every browser, or null) |
+| GET | `/api/clay-prompts` | Prompts for making Clay-mode inputs with ChatGPT / Nano Banana: `clay_prompts.BUILTIN` (ours, e.g. v2) + local-only `data/clay_prompts.json` (list of `{id,name,note,text}`; holds the Teyocoyani V4 reference, never commit it: the repo is public). |
 | POST | `/api/relief/retune` | Form `job, params, final`. Clay-mode live re-tune of a relief job (id `[0-9a-f]{6,32}`, needs `job.json` feature relief + an `input_*` image). 409 while another job runs or a retune is in flight. final=0 → `{artifacts:{shaded, relief3d}}`; final=1 → updated record (also written to `job.json`, `meta.params` merged). URLs carry `?v=` for cache busting. |
 | POST | `/api/cancel` | `cancel_run`; `relief_progress.cancel()` (runs registered hooks, e.g. Vectorize kills its worker) |
 | GET | `/api/system` | `system` |

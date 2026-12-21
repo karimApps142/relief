@@ -20,6 +20,7 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 | Relief orchestration, params | `pipeline.py` (`ReliefParams`, `generate_relief`) |
 | Geometry math | `relief_core.py` |
 | Clay-render relief mode | `relief_clay.py` (`pipeline._clay_height`) |
+| Clay-input prompts (ours in code; reference ones local-only in `data/`) | `clay_prompts.py`, `web/src/ClayPrompts.tsx` |
 | Lite vs full backend | `backends.py` |
 | GPU models (lazy) | `models.py`; weight gate in `model_manager.py` |
 | ComfyUI install, weights, start | `comfy_manager.py`; graph client `features/_comfy.py` |
