@@ -7,8 +7,10 @@ import { Icon } from './icons'
 
 // Large studio-lit 3D view of a relief plate. `url` is either the packed height PNG
 // written by Clay mode (`relief3d.png`: R = high byte, G = low byte of the 16-bit height)
-// or, for older results, a preview GLB. The mesh is rebuilt when `url` or `depthRatio`
-// changes; the camera stays where the user left it, so live slider updates don't jump.
+// or, for older results, a preview GLB. The mesh is a light grid (GEO_MAX px), but its shading
+// and colours come from textures made at the full size of that PNG, so fine carving looks as
+// crisp as the heightmap itself. Everything is rebuilt when `url` or `depthRatio` changes;
+// the camera stays where the user left it, so live slider updates don't jump.
 
 export type ViewStyle = 'color' | 'gold'
 const STYLE_KEY = 'relief.viewStyle'
@@ -19,7 +21,7 @@ type Props = {
   busy?: boolean
 }
 
-async function loadHeights(url: string): Promise<{ w: number; h: number; z: Float32Array }> {
+async function loadHeights(url: string): Promise<Heights> {
   const blob = await (await fetch(url)).blob()
   const bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
   const c = document.createElement('canvas')
@@ -33,15 +35,32 @@ async function loadHeights(url: string): Promise<{ w: number; h: number; z: Floa
   return { w: c.width, h: c.height, z }
 }
 
+type Heights = { w: number; h: number; z: Float32Array }
+const GEO_MAX = 720          // longest side of the mesh grid
+
+// Average whole blocks down to at most `max` px (the mesh does not need every pixel).
+function shrink({ w, h, z }: Heights, max: number): Heights {
+  const f = Math.ceil(Math.max(w, h) / max)
+  if (f <= 1) return { w, h, z }
+  const W = Math.max(2, Math.floor(w / f)), H = Math.max(2, Math.floor(h / f)), out = new Float32Array(W * H)
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let s = 0
+    for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) s += z[(y * f + j) * w + x * f + i]
+    out[y * W + x] = s / (f * f)
+  }
+  return { w: W, h: H, z: out }
+}
+
 // The relief surface only (no base slab or walls, like the STL): width 1, centred on the
 // origin, facing +Z. The material is double-sided so the back is not see-through.
-function surfaceGeometry(w: number, h: number, z: Float32Array, depth: number): THREE.BufferGeometry {
-  const W = 1, H = (h - 1) / (w - 1)
-  const pos = new Float32Array(w * h * 3)
+function surfaceGeometry({ w, h, z }: Heights, plateH: number, depth: number): THREE.BufferGeometry {
+  const pos = new Float32Array(w * h * 3), uv = new Float32Array(w * h * 2)
   for (let i = 0; i < w * h; i++) {
-    pos[i * 3] = (i % w) / (w - 1) * W - W / 2
-    pos[i * 3 + 1] = H / 2 - Math.floor(i / w) / (h - 1) * H     // image row 0 at the top
+    const u = (i % w) / (w - 1), v = Math.floor(i / w) / (h - 1)
+    pos[i * 3] = u - 0.5
+    pos[i * 3 + 1] = plateH * (0.5 - v)                       // image row 0 at the top
     pos[i * 3 + 2] = z[i] * depth
+    uv[i * 2] = u; uv[i * 2 + 1] = v
   }
   const idx = new Uint32Array((w - 1) * (h - 1) * 6)
   let n = 0
@@ -52,10 +71,36 @@ function surfaceGeometry(w: number, h: number, z: Float32Array, depth: number): 
   }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
   g.setIndex(new THREE.BufferAttribute(idx, 1))
   g.computeVertexNormals()
-  g.setAttribute('color', new THREE.BufferAttribute(heightColors(w, h, z, g.getAttribute('normal').array as Float32Array), 3))
   return g
+}
+
+function texture(data: Uint8Array | Uint16Array, w: number, h: number, type: THREE.TextureDataType, space: string): THREE.DataTexture {
+  const t = new THREE.DataTexture(data as any, w, h, THREE.RGBAFormat, type)
+  t.colorSpace = space as any
+  t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter
+  t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true
+  return t
+}
+
+// Normals (object space, half float so big smooth domes show no steps) and height colours,
+// one texel per height pixel.
+function surfaceTextures(d: Heights, depth: number): { normal: THREE.DataTexture; color: THREE.DataTexture } {
+  const { w, h, z } = d, k = depth * (w - 1) / 2, H16 = THREE.DataUtils.toHalfFloat
+  const n = new Uint16Array(w * h * 4), nz = new Float32Array(w * h), one = H16(1)
+  for (let y = 0; y < h; y++) {
+    const u = (y ? y - 1 : 0) * w, m = y * w, l = (y < h - 1 ? y + 1 : y) * w
+    for (let x = 0; x < w; x++) {
+      const gx = (z[m + (x < w - 1 ? x + 1 : x)] - z[m + (x ? x - 1 : 0)]) * k, gy = (z[l + x] - z[u + x]) * k
+      const q = 1 / Math.sqrt(1 + gx * gx + gy * gy), i = m + x
+      nz[i] = q
+      // stored as 0..1 like any normal map; image y points down, world y up
+      n[i * 4] = H16(0.5 - 0.5 * gx * q); n[i * 4 + 1] = H16(0.5 + 0.5 * gy * q); n[i * 4 + 2] = H16(0.5 + 0.5 * q); n[i * 4 + 3] = one
+    }
+  }
+  return { normal: texture(n, w, h, THREE.HalfFloatType, THREE.NoColorSpace), color: texture(heightColors(d, nz), w, h, THREE.UnsignedByteType, THREE.SRGBColorSpace) }
 }
 
 // CNC-software look (ArtCAM / JDPaint style): colour by height, low = teal, middle =
@@ -69,27 +114,35 @@ const RAMP_C = RAMP.map(([t, hex]) => [t, new THREE.Color(hex)] as [number, THRE
 const BG_DARK = new THREE.Color('#25707e'), BG_LIGHT = new THREE.Color('#58d7ec')
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
-function heightColors(w: number, h: number, z: Float32Array, nrm: Float32Array): Float32Array {
-  const out = new Float32Array(w * h * 3)
-  const c = new THREE.Color(), bg = new THREE.Color()
+const toSRGB = Uint8Array.from({ length: 4096 }, (_, i) => { const x = i / 4095; return Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055)) })
+
+function heightColors({ w, h, z }: Heights, nz: Float32Array): Uint8Array {
+  const out = new Uint8Array(w * h * 4)
   // colour by RANK among the subject's heights (not raw height), so the colours spread
   // over the subject whatever its height curve: lower half green, top third copper
   const BINS = 1024, hist = new Float32Array(BINS)
   let nSub = 0
   for (let i = 0; i < z.length; i++) if (z[i] > 0.02) { hist[Math.min(BINS - 1, Math.floor(z[i] * BINS))]++; nSub++ }
-  const cdf = new Float32Array(BINS)
-  for (let k = 0, acc = 0; k < BINS; k++) { acc += hist[k]; cdf[k] = nSub ? acc / nSub : k / BINS }
-  for (let i = 0; i < w * h; i++) {
-    const v = z[i] > 0.02 ? 0.05 + 0.95 * cdf[Math.min(BINS - 1, Math.floor(z[i] * BINS))] : z[i]
+  const ramp = new Float32Array((BINS + 1) * 3), c = new THREE.Color()    // height -> linear RGB
+  for (let b = 0, acc = 0; b <= BINS; b++) {
+    acc += b < BINS ? hist[b] : 0
+    const v = b / BINS > 0.02 ? 0.05 + 0.95 * (nSub ? acc / nSub : b / BINS) : b / BINS
     let k = 1
     while (k < RAMP_C.length - 1 && v > RAMP_C[k][0]) k++
     const [t0, c0] = RAMP_C[k - 1], [t1, c1] = RAMP_C[k]
-    c.copy(c0).lerp(c1, Math.min(1, Math.max(0, (v - t0) / (t1 - t0 || 1))))
-    const u = (i % w) / (w - 1), r = Math.floor(i / w) / (h - 1)
-    bg.copy(BG_DARK).lerp(BG_LIGHT, smooth(0.1, 1.3, u * 0.8 + (1 - r) * 0.7))
-    c.lerp(bg, 1 - smooth(0.0, 0.03, z[i]))                 // the flat background
-    const shade = 0.28 + 0.72 * smooth(0.18, 0.8, nrm[i * 3 + 2])   // steep walls -> dark outline
-    out[i * 3] = c.r * shade; out[i * 3 + 1] = c.g * shade; out[i * 3 + 2] = c.b * shade
+    c.copy(c0).lerp(c1, Math.min(1, Math.max(0, (v - t0) / (t1 - t0 || 1)))).toArray(ramp, b * 3)
+  }
+  const D = BG_DARK.toArray(), L = BG_LIGHT.toArray()
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    const e = Math.min(1, Math.max(0, z[i])) * BINS, b = Math.min(BINS - 1, e | 0) * 3, t = Math.min(1, e - b / 3)
+    const g = 1 - smooth(0.0, 0.03, z[i])                                 // 1 on the flat background
+    const f = g > 0 ? smooth(0.1, 1.3, x / (w - 1) * 0.8 + (1 - y / (h - 1)) * 0.7) : 0
+    const shade = 0.28 + 0.72 * smooth(0.18, 0.8, nz[i])                  // steep walls -> dark outline
+    for (let q = 0; q < 3; q++) {
+      const v = ramp[b + q] * (1 - t) + ramp[b + 3 + q] * t
+      out[i * 4 + q] = toSRGB[Math.min(4095, ((v * (1 - g) + (D[q] + (L[q] - D[q]) * f) * g) * shade * 4095) | 0)]
+    }
+    out[i * 4 + 3] = 255
   }
   return out
 }
@@ -100,10 +153,10 @@ export default function ReliefViewer({ url, depthRatio, busy }: Props) {
   const styleRef = useRef(style)
   const api = useRef<{
     scene: THREE.Scene; camera: THREE.PerspectiveCamera; controls: OrbitControls
-    mats: Record<ViewStyle, THREE.Material>; mesh: THREE.Object3D | null; plateH: number
-    home: () => void; applyStyle: (s: ViewStyle) => void
+    mats: Record<ViewStyle, THREE.MeshStandardMaterial | THREE.MeshPhongMaterial>; mesh: THREE.Object3D | null; plateH: number
+    home: () => void; applyStyle: (s: ViewStyle) => void; redraw: () => void
   } | null>(null)
-  const data = useRef<{ url: string; w: number; h: number; z: Float32Array } | null>(null)
+  const data = useRef<({ url: string } & Heights) | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const depthRatioRef = useRef(depthRatio)
@@ -154,10 +207,12 @@ export default function ReliefViewer({ url, depthRatio, busy }: Props) {
       controls.update()
     }
 
-    const mats: Record<ViewStyle, THREE.Material> = {
+    const mats: Record<ViewStyle, THREE.MeshStandardMaterial | THREE.MeshPhongMaterial> = {
       gold: new THREE.MeshStandardMaterial({ color: 0xc08a45, metalness: 0.55, roughness: 0.36, side: THREE.DoubleSide }),
-      color: new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 60, specular: 0x6a6a6a, side: THREE.DoubleSide }),
+      color: new THREE.MeshPhongMaterial({ shininess: 60, specular: 0x6a6a6a, side: THREE.DoubleSide }),
     }
+    let dirty = true                                     // draw only when something changed
+    const redraw = () => { dirty = true }
     const applyStyle = (s: ViewStyle) => {
       const color = s === 'color'
       renderer.toneMapping = color ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping
@@ -169,8 +224,9 @@ export default function ReliefViewer({ url, depthRatio, busy }: Props) {
       const m = api.current?.mesh
       m?.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = mats[s] })
       Object.values(mats).forEach((x) => { x.needsUpdate = true })
+      redraw()
     }
-    api.current = { scene, camera, controls, mats, mesh: null, plateH: 1, home, applyStyle }
+    api.current = { scene, camera, controls, mats, mesh: null, plateH: 1, home, applyStyle, redraw }
     applyStyle(styleRef.current)
     home()
 
@@ -181,16 +237,20 @@ export default function ReliefViewer({ url, depthRatio, busy }: Props) {
       renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%'
       camera.aspect = w / h
       camera.updateProjectionMatrix()
+      redraw()
     }
     const ro = new ResizeObserver(size)
     ro.observe(el); size()
     let raf = 0
-    const loop = () => { controls.update(); renderer.render(scene, camera); raf = requestAnimationFrame(loop) }
+    const loop = () => {
+      if (controls.update() || dirty) { dirty = false; renderer.render(scene, camera) }
+      raf = requestAnimationFrame(loop)
+    }
     loop()
     return () => {
       cancelAnimationFrame(raf); ro.disconnect(); controls.dispose()
       const m = api.current?.mesh as THREE.Mesh | null
-      m?.geometry?.dispose(); Object.values(mats).forEach((x) => x.dispose()); env.dispose(); pmrem.dispose(); renderer.dispose()
+      m?.geometry?.dispose(); Object.values(mats).forEach((x) => { x.normalMap?.dispose(); x.map?.dispose(); x.dispose() }); env.dispose(); pmrem.dispose(); renderer.dispose()
       el.removeChild(renderer.domElement)
       api.current = null
     }
@@ -210,12 +270,14 @@ export default function ReliefViewer({ url, depthRatio, busy }: Props) {
       a.mesh = obj; a.scene.add(obj); a.plateH = plateH
       obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = a.mats[styleRef.current] })
       if (first) a.home()                                // later live updates keep the camera
+      a.redraw()
       setLoading(false); setError('')
     }
     const isGlb = /\.glb(\?|$)/i.test(url)
     if (isGlb) {
       new GLTFLoader().load(url, (gltf) => {
         if (!alive) return
+        for (const m of [a.mats.gold, a.mats.color]) { m.normalMap = null; m.map = null; m.needsUpdate = true }   // a GLB has its own normals
         const root = gltf.scene
         const box = new THREE.Box3().setFromObject(root)
         const s = 1 / Math.max(1e-6, box.max.x - box.min.x)
@@ -226,9 +288,14 @@ export default function ReliefViewer({ url, depthRatio, busy }: Props) {
       }, undefined, () => { if (alive) { setError('Could not load the 3D preview.'); setLoading(false) } })
       return () => { alive = false }
     }
-    const build = (d: { w: number; h: number; z: Float32Array }) => {
+    const build = (d: Heights) => {
       if (!alive) return
-      swap(new THREE.Mesh(surfaceGeometry(d.w, d.h, d.z, depthRatio), a.mats[styleRef.current]), (d.h - 1) / (d.w - 1))
+      const plateH = (d.h - 1) / (d.w - 1), { normal, color } = surfaceTextures(d, depthRatio)
+      const old = [a.mats.gold.normalMap, a.mats.color.map]
+      for (const m of [a.mats.gold, a.mats.color]) { m.normalMap = normal; m.normalMapType = THREE.ObjectSpaceNormalMap; m.needsUpdate = true }
+      a.mats.color.map = color
+      old.forEach((t) => t?.dispose())
+      swap(new THREE.Mesh(surfaceGeometry(shrink(d, GEO_MAX), plateH, depthRatio), a.mats[styleRef.current]), plateH)
     }
     if (data.current && data.current.url === url) build(data.current)
     else {

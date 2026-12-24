@@ -29,7 +29,7 @@ def _safe_name(name):
     return (base or "upload")[:120]
 
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Body, Request
-from fastapi.responses import JSONResponse, FileResponse, StreamingResponse
+from fastapi.responses import JSONResponse, FileResponse, Response, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.concurrency import run_in_threadpool
@@ -39,6 +39,7 @@ import model_manager
 import comfy_manager
 import llm_manager
 import system_info
+import relief_export
 import relief_progress
 
 _DEPTH_LABEL = {"depth-anything": "Depth-Anything-V2", "depth-anything-3": "Depth-Anything-3",
@@ -383,6 +384,8 @@ def _model_label(feat, coerced):
             return "Qwen-Image-Edit-2511 Q3"
         return "Krea-2-Turbo " + coerced.get("quant", "Q4_K_M")
     if feat.id == "relief" and coerced.get("mode") == "clay":
+        if coerced.get("clay_model") == "relief":
+            return "Relief engine"
         if coerced.get("clay_model") == "da3mono":
             return "Depth-Anything-3 Mono-L · clay"
         tiles = coerced.get("clay_tiles", "off")
@@ -409,11 +412,10 @@ def _build_meta(feat, coerced, artifacts, duration):
     extra = {}
     if feat.id == "relief" and img_path:           # plate width = input width x pixel_mm
         try:                                       # (the heightmap may be 2K/4K-resampled)
-            from PIL import Image
+            from relief_picture import upright
             inp = next(iter(sorted(Path(img_path).parent.glob("input_*"))), None)
             if inp is not None:
-                with Image.open(inp) as im:
-                    extra["input_width"] = im.width
+                extra["input_width"] = upright(inp).width
         except Exception:
             pass
     return {
@@ -506,8 +508,9 @@ async def _run_job(feat, fid, job, raw, file, file2):
             print(f"[job] failed {feat.name} after {took}: {e}", flush=True)
         tb = traceback.format_exc().rstrip().splitlines()
         where = next((ln.strip() for ln in reversed(tb) if ln.strip().startswith("File ")), "")
-        return JSONResponse(status_code=500, content={
-            "job": job, "error": f"{type(e).__name__}: {e}  ·  {where}"})
+        plain = getattr(e, "plain", False)                 # written for the user: no Python around it
+        return JSONResponse(status_code=400 if plain else 500, content={
+            "job": job, "error": str(e) if plain else f"{type(e).__name__}: {e}  ·  {where}"})
 
     duration = time.monotonic() - t0
     print(f"[job] done {feat.name} in {_fmt_secs(duration)} · job {job}", flush=True)
@@ -538,8 +541,8 @@ def clay_prompts_list():
 
 @app.post("/api/relief/retune")
 async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: str = Form("0")):
-    """Live re-tune of a Clay-mode relief job: re-runs only the clay fusion on the cached
-    depth and overwrites that job's files. final=0 -> quick shaded preview; final=1 ->
+    """Live re-tune of a Clay-mode relief job: re-runs only the last steps on the cached model
+    results and overwrites that job's files. final=0 -> quick shaded preview; final=1 ->
     full heightmap + shaded + STL, and the job's record is updated."""
     if not re.fullmatch(r"[0-9a-f]{6,32}", job or ""):
         raise HTTPException(400, "bad job id")
@@ -548,22 +551,21 @@ async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: s
         rec = json.loads((out_dir / "job.json").read_text())
     except Exception:
         raise HTTPException(404, "job not found")
-    if rec.get("feature") != "relief":
-        raise HTTPException(400, "not a relief job")
-    inp = next((p for p in sorted(out_dir.glob("input_*"))
-                if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")), None)
+    own = (rec.get("meta") or {}).get("params") or {}      # the job's own settings are the base
+    if rec.get("feature") != "relief" or own.get("mode") != "clay":
+        raise HTTPException(400, "not a Clay relief job")
+    inp = next(iter(sorted(out_dir.glob("input_*"))), None)
     if inp is None:
         raise HTTPException(404, "job input image not found")
-    try:
-        raw = json.loads(params or "{}")
-    except json.JSONDecodeError:
-        raise HTTPException(400, "params must be a JSON object")
+    feat = REGISTRY["relief"]
+    try:                                         # before the lock: a bad value must never leave it locked
+        coerced = feat.coerce({**own, **json.loads(params or "{}"), "mode": "clay"})
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(400, "params must be a JSON object with valid values")
     if _CURRENT is not None:
         return JSONResponse(status_code=409, content={"error": "The box is busy with another job."})
     if not _RETUNE_LOCK.acquire(blocking=False):
         return JSONResponse(status_code=409, content={"error": "retune in progress"})
-    feat = REGISTRY["relief"]
-    coerced = feat.coerce({**raw, "mode": "clay"})
     is_final = final in ("1", "true", "yes")
 
     def _work():
@@ -572,7 +574,9 @@ async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: s
         rp = ReliefParams(**{k: v for k, v in coerced.items() if k in fields})
         rp.clay_res = int(rp.clay_res or 1260)
         rp.colormap, rp.make_preview, rp.surface_smooth = "off", True, 0.0
-        return clay_retune(str(inp), str(out_dir), rp, backend="auto", final=is_final)
+        arts = clay_retune(str(inp), str(out_dir), rp, backend="auto", final=is_final)
+        coerced["clay_model"] = rp.clay_model    # what really ran
+        return arts
 
     t0 = time.monotonic()
     try:
@@ -587,8 +591,8 @@ async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: s
         return {"artifacts": urls}
     rec["artifacts"] = {k: f"/api/jobs/{job}/{Path(p).name}" for k, p in arts.items()}
     meta = rec.get("meta") or {}
-    meta["params"] = {**(meta.get("params") or {}), **coerced}
-    rec["meta"] = meta
+    new = _build_meta(feat, coerced, arts, meta.get("duration_s") or 0)
+    rec["meta"] = {**meta, **{k: new[k] for k in ("dimensions", "file_size", "model", "params")}}
     try:
         (out_dir / "job.json").write_text(json.dumps(rec))
     except Exception:
@@ -607,11 +611,21 @@ _MEDIA_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpe
 
 @app.get("/api/jobs/{job}/{name}")
 def get_artifact(job: str, name: str):
-    path = OUT_ROOT / job / name
-    if not path.exists():
+    """A file of a job. X.tif / X.bmp are made on the fly from a stored 16-bit X.png."""
+    if re.search(r"[/\\\\:\x00]", job + name) or len(name) > 200:      # no path parts, drives or network shares
         raise HTTPException(404, "artifact not found")
-    ext = path.suffix.lower()
-    headers = {"Content-Security-Policy": "script-src 'none'"} if ext == ".svg" else None
+    root, path = OUT_ROOT.resolve(), (OUT_ROOT / job / name).resolve()
+    ext, png = path.suffix.lower(), path.with_suffix(".png").resolve() if path.suffix else path
+    ok = lambda p: root in p.parents and p.is_file()       # never leave the jobs folder, not by a link either
+    if ext in relief_export.CONVERTED and not path.exists() and ok(png):
+        data = relief_export.convert(png, ext)
+        if data is not None:
+            return Response(data, media_type=relief_export.CONVERTED[ext])
+    if not ok(path):
+        raise HTTPException(404, "artifact not found")
+    headers = {"Cache-Control": "no-cache"}      # a re-tune rewrites the file under the same address
+    if ext == ".svg":
+        headers["Content-Security-Policy"] = "script-src 'none'"
     return FileResponse(str(path), media_type=_MEDIA_TYPES.get(ext), headers=headers)
 
 

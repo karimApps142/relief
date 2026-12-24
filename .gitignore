@@ -14,3 +14,6 @@ sample_input.png
 
 # Unlimited-SVG isolated env: venv, weights, caches (svg/setup_env.bat)
 svg/env/
+
+# Training of the relief network on the GPU box: pictures, hand-made reliefs, weights. Never public.
+_relieftrain/

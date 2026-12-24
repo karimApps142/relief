@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Studio } from './studio'
 import type { Choice, ParamSpec, RunRecord, UploadProgress } from './api'
 import { choiceList, choiceLabel, getLoras, uploadLora, fmtDur } from './api'
@@ -274,6 +274,41 @@ function LoraField({ s }: { s: Studio }) {
   )
 }
 
+// An empty upload field: click it, or drop a file on it.
+function DropField({ icon, accept, kinds, onFile, children }: { icon: string; accept: string; kinds: string; onFile: (f: File) => void; children: React.ReactNode }) {
+  const [over, setOver] = useState(false)
+  return (
+    <label
+      onDragOver={(e) => { e.preventDefault(); setOver(true) }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); setOver(false); const file = e.dataTransfer.files?.[0]; if (file) onFile(file) }}
+      style={{ border: `1.5px dashed ${over ? 'var(--hf-action)' : 'var(--hf-border-strong)'}`, background: over ? 'var(--hf-fill-soft)' : 'var(--hf-surface-1)', borderRadius: 14, aspectRatio: '16/6.5', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, cursor: 'pointer', color: 'var(--hf-text-tertiary)' }}>
+      <Icon name={icon} size={22} sw={1.7} />
+      <span style={{ fontSize: 13, fontWeight: 500 }}>{children}</span>
+      <span style={{ fontSize: 11 }}>{kinds}</span>
+      <input type="file" accept={accept} style={{ display: 'none' }} onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+    </label>
+  )
+}
+
+// The uploaded picture with its file name and a Replace button. Dark labels: they lie on light and dark pictures.
+function PicturePreview({ src, name, onFile }: { src: string; name?: string; onFile: (f: File) => void }) {
+  const tag: React.CSSProperties = { borderRadius: 99, background: 'rgba(15,18,22,.78)', color: '#fff' }
+  return (
+    <div onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => { e.preventDefault(); const file = e.dataTransfer.files?.[0]; if (file) onFile(file) }}
+      style={{ position: 'relative', borderRadius: 14, overflow: 'hidden', border: '1px solid var(--hf-border)', background: 'var(--hf-surface-inset)', aspectRatio: '16/9' }}>
+      <img src={src} style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
+      <div style={{ position: 'absolute', left: 11, right: 11, bottom: 11, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <span title={name} style={{ ...tag, padding: '4px 10px', font: '500 11px var(--hf-font-mono)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+        <label style={{ ...tag, flexShrink: 0, height: 28, padding: '0 12px', display: 'flex', alignItems: 'center', font: '600 12px var(--hf-font-sans)', cursor: 'pointer' }}>
+          Replace<input type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+        </label>
+      </div>
+    </div>
+  )
+}
+
 export default function Controls({ s }: { s: Studio }) {
   const f = s.active
   const [dims, setDims] = useState<{ w: number; h: number } | null>(null)
@@ -313,7 +348,8 @@ export default function Controls({ s }: { s: Studio }) {
     if (!p.depends_on) return true
     const parent = f.params.find((x) => x.name === p.depends_on!.param)
     if (parent && !seen.includes(parent.name) && !visible(parent, [...seen, p.name])) return false
-    return effective(p.depends_on.param) === p.depends_on.value
+    const want = p.depends_on.value                  // one value, or a list of values that all show it
+    return (Array.isArray(want) ? want : [want]).includes(effective(p.depends_on.param))
   }
   const k2eModels = Object.values(s.comfy?.krea2_edit_models || {})
   const krea2EditReady = !!s.comfy?.nodes?.krea2edit && k2eModels.length > 0 && k2eModels.every(Boolean)
@@ -363,21 +399,9 @@ export default function Controls({ s }: { s: Studio }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <span style={eyebrow}>{f.input_labels?.image || 'Input image'}</span>
             {s.preview ? (
-              <div style={{ position: 'relative', borderRadius: 14, overflow: 'hidden', border: '1px solid var(--hf-border)', background: 'var(--hf-surface-inset)', aspectRatio: '16/9' }}>
-                <img src={s.preview} style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
-                <div style={{ position: 'absolute', inset: 0, background: 'var(--hf-grad-scrim)', opacity: 0.5 }} />
-                <div style={{ position: 'absolute', left: 11, bottom: 11, display: 'flex', alignItems: 'center', gap: 6, height: 24, padding: '0 9px', borderRadius: 99, background: 'var(--hf-glass-bg)', backdropFilter: 'blur(18px)', border: '1px solid var(--hf-glass-border)', font: '500 11px var(--hf-font-mono)', color: '#fff' }}>{s.file?.name}</div>
-                <label style={{ position: 'absolute', right: 11, bottom: 11, height: 28, padding: '0 12px', display: 'flex', alignItems: 'center', borderRadius: 99, background: 'var(--hf-glass-bg)', backdropFilter: 'blur(18px)', border: '1px solid var(--hf-glass-border)', color: '#fff', font: '600 12px var(--hf-font-sans)', cursor: 'pointer' }}>
-                  Replace<input type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => e.target.files?.[0] && s.onUpload(e.target.files[0])} />
-                </label>
-              </div>
+              <PicturePreview src={s.preview} name={s.file?.name} onFile={s.onUpload} />
             ) : (
-              <label style={{ border: '1.5px dashed var(--hf-border-strong)', background: 'var(--hf-surface-1)', borderRadius: 14, aspectRatio: '16/6.5', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, cursor: 'pointer', color: 'var(--hf-text-tertiary)' }}>
-                <Icon name="upload" size={22} sw={1.7} />
-                <span style={{ fontSize: 13, fontWeight: 500 }}>Drop an image or click to upload</span>
-                <span style={{ fontSize: 11 }}>PNG · JPG</span>
-                <input type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => e.target.files?.[0] && s.onUpload(e.target.files[0])} />
-              </label>
+              <DropField icon="upload" accept="image/*" kinds="PNG · JPG" onFile={s.onUpload}>Drop an image or click to upload</DropField>
             )}
           </div>
         )}
@@ -387,21 +411,9 @@ export default function Controls({ s }: { s: Studio }) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <span style={eyebrow}>{f.input_labels?.image2 || 'Second image'}</span>
             {s.preview2 ? (
-              <div style={{ position: 'relative', borderRadius: 14, overflow: 'hidden', border: '1px solid var(--hf-border)', background: 'var(--hf-surface-inset)', aspectRatio: '16/9' }}>
-                <img src={s.preview2} style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }} />
-                <div style={{ position: 'absolute', inset: 0, background: 'var(--hf-grad-scrim)', opacity: 0.5 }} />
-                <div style={{ position: 'absolute', left: 11, bottom: 11, display: 'flex', alignItems: 'center', gap: 6, height: 24, padding: '0 9px', borderRadius: 99, background: 'var(--hf-glass-bg)', backdropFilter: 'blur(18px)', border: '1px solid var(--hf-glass-border)', font: '500 11px var(--hf-font-mono)', color: '#fff' }}>{s.file2?.name}</div>
-                <label style={{ position: 'absolute', right: 11, bottom: 11, height: 28, padding: '0 12px', display: 'flex', alignItems: 'center', borderRadius: 99, background: 'var(--hf-glass-bg)', backdropFilter: 'blur(18px)', border: '1px solid var(--hf-glass-border)', color: '#fff', font: '600 12px var(--hf-font-sans)', cursor: 'pointer' }}>
-                  Replace<input type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => e.target.files?.[0] && s.onUpload2(e.target.files[0])} />
-                </label>
-              </div>
+              <PicturePreview src={s.preview2} name={s.file2?.name} onFile={s.onUpload2} />
             ) : (
-              <label style={{ border: '1.5px dashed var(--hf-border-strong)', background: 'var(--hf-surface-1)', borderRadius: 14, aspectRatio: '16/6.5', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, cursor: 'pointer', color: 'var(--hf-text-tertiary)' }}>
-                <Icon name="upload" size={22} sw={1.7} />
-                <span style={{ fontSize: 13, fontWeight: 500 }}>Drop the {(f.input_labels?.image2 || 'second image').toLowerCase()} or click to upload</span>
-                <span style={{ fontSize: 11 }}>PNG · JPG</span>
-                <input type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => e.target.files?.[0] && s.onUpload2(e.target.files[0])} />
-              </label>
+              <DropField icon="upload" accept="image/*" kinds="PNG · JPG" onFile={s.onUpload2}>Drop the {(f.input_labels?.image2 || 'second image').toLowerCase()} or click to upload</DropField>
             )}
           </div>
         )}
@@ -419,12 +431,7 @@ export default function Controls({ s }: { s: Studio }) {
                 </label>
               </div>
             ) : (
-              <label style={{ border: '1.5px dashed var(--hf-border-strong)', background: 'var(--hf-surface-1)', borderRadius: 14, aspectRatio: '16/6.5', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, cursor: 'pointer', color: 'var(--hf-text-tertiary)' }}>
-                <Icon name="box" size={22} sw={1.7} />
-                <span style={{ fontSize: 13, fontWeight: 500 }}>Drop a 3D model or click to upload</span>
-                <span style={{ fontSize: 11 }}>OBJ · STL · GLB · PLY</span>
-                <input type="file" accept=".obj,.stl,.glb,.gltf,.ply,.off,.3mf" style={{ display: 'none' }} onChange={(e) => e.target.files?.[0] && s.onUpload(e.target.files[0])} />
-              </label>
+              <DropField icon="box" accept=".obj,.stl,.glb,.gltf,.ply,.off,.3mf" kinds="OBJ · STL · GLB · PLY" onFile={s.onUpload}>Drop a 3D model or click to upload</DropField>
             )}
           </div>
         )}
@@ -442,19 +449,14 @@ export default function Controls({ s }: { s: Studio }) {
                 </label>
               </div>
             ) : (
-              <label style={{ border: '1.5px dashed var(--hf-border-strong)', background: 'var(--hf-surface-1)', borderRadius: 14, aspectRatio: '16/6.5', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, cursor: 'pointer', color: 'var(--hf-text-tertiary)' }}>
-                <Icon name="mic" size={22} sw={1.7} />
-                <span style={{ fontSize: 13, fontWeight: 500 }}>Drop a voice sample or click to upload</span>
-                <span style={{ fontSize: 11 }}>WAV · MP3 · ~10s of one speaker</span>
-                <input type="file" accept="audio/*" style={{ display: 'none' }} onChange={(e) => e.target.files?.[0] && s.onUpload(e.target.files[0])} />
-              </label>
+              <DropField icon="mic" accept="audio/*" kinds="WAV · MP3 · ~10s of one speaker" onFile={s.onUpload}>Drop a voice sample or click to upload</DropField>
             )}
           </div>
         )}
 
         {/* how it works & tuning tips (feature-provided guide) */}
         {f.guide && f.guide.length > 0 && (
-          <div style={{ border: '1px solid var(--hf-border)', borderRadius: 12, background: 'var(--hf-surface-1)', overflow: 'hidden' }}>
+          <div style={{ flexShrink: 0, border: '1px solid var(--hf-border)', borderRadius: 12, background: 'var(--hf-surface-1)', overflow: 'hidden' }}>
             <button onClick={() => setGuideOpen(!guideOpen)}
               style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '11px 14px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--hf-text-secondary)' }}>
               <Icon name="sparkle" size={15} sw={1.8} />
@@ -478,7 +480,11 @@ export default function Controls({ s }: { s: Studio }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {basic.map((p) => p.control === 'lora'
             ? <LoraField key={p.name} s={s} />
-            : <ParamField key={p.name} p={p} value={s.values[p.name]} onChange={(v) => onParam(p, v)} />)}
+            : <Fragment key={p.name}>
+                <ParamField p={p} value={s.values[p.name]} onChange={(v) => onParam(p, v)} />
+                {/* relief, Clay mode: the prompts that make its input picture, right where the mode is chosen */}
+                {f.id === 'relief' && p.name === 'mode' && effective('mode') === 'clay' && <ClayPrompts />}
+              </Fragment>)}
         </div>
 
         {/* Style reference add-on gate (img2img). The ComfyUI setup wizard only appears when
@@ -501,9 +507,6 @@ export default function Controls({ s }: { s: Studio }) {
             )}
           </div>
         )}
-
-        {/* prompts for making Clay-mode inputs (relief, Clay render) */}
-        {f.id === 'relief' && effective('mode') === 'clay' && <ClayPrompts />}
 
         {/* final STL size (relief) */}
         {f.id === 'relief' && (
@@ -553,7 +556,7 @@ export default function Controls({ s }: { s: Studio }) {
             disabled={s.watching || ((f.needs_image || f.needs_mesh) && !s.file) || (f.needs_image2 && !s.file2)} onClick={s.generate}>{s.watching ? 'Box busy' : 'Generate'}</Button>
         )}
         {s.watching && <span style={{ fontSize: 11, color: 'var(--hf-text-tertiary)', textAlign: 'center' }}>{s.live?.job?.name} is running on the box. Generate unlocks when it finishes.</span>}
-        {!s.running && !s.watching && (((f.needs_image || f.needs_mesh) && !s.file) || (f.needs_image2 && !s.file2)) && <span style={{ fontSize: 11, color: 'var(--hf-text-tertiary)', textAlign: 'center' }}>Upload {f.needs_image2 ? 'both images' : `a ${f.needs_mesh ? '3D model' : 'image'}`} first.</span>}
+        {!s.running && !s.watching && (((f.needs_image || f.needs_mesh) && !s.file) || (f.needs_image2 && !s.file2)) && <span style={{ fontSize: 11, color: 'var(--hf-text-tertiary)', textAlign: 'center' }}>Upload {f.needs_image2 ? 'both images' : f.needs_mesh ? 'a 3D model' : 'an image'} first.</span>}
       </div>
     </section>
   )

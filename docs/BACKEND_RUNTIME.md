@@ -76,6 +76,7 @@ Facts:
 | `estimate_normals` | Sobel of bilateral-filtered luminance |
 | `estimate_depth` | Gaussian-blurred luminance (σ=8), calls `on_tile()` once |
 | `estimate_parts` | `None` |
+| `has_relief_net` / `relief_height` | `True` / a crude height from brightness (stand-in for our network) |
 
 On the Mac: `relief`, `depthmap`, `mesh_relief`, `cutout` (no-op mask) run. `face_restore`, TTS, `relief_ai`, all comfy features fail with a message. A new backend method needs a cheap CPU stub in `LiteBackend` with the same signature (accept `**_`).
 
@@ -100,13 +101,15 @@ get(); preview_url()
 ## 5. Relief pipeline (`pipeline.py`, `relief_core.py`)
 
 - `generate_relief(image_path, out_dir, params: ReliefParams, backend)` → depth (single-entry `_RAW_CACHE`) → optional normals (`normal_detail=True`, `normal_source`) → `remove_background` → `rc.tiled_relief_heightmap` → `relief_heightmap.png` (16-bit) → optional `relief_heat.png` → `relief.stl` → optional `preview.glb`, `heat3d.glb`.
-- The `relief` feature sets `colormap="off"`, `make_preview=False`, `surface_smooth=0.0`, so it returns only `heightmap` + `stl`.
+- Clay mode takes its own way: [RELIEF_ENGINE.md](RELIEF_ENGINE.md).
+- The `relief` feature sets `colormap="off"`, `surface_smooth=0.0`; Photo mode returns `heightmap` + `stl`, Clay mode also `relief3d` and `shaded`.
 - Add a relief param: field in `ReliefParams` → use in `_generate_relief` / `tiled_relief_heightmap` → `ParamSpec` in `features/relief.py` (its `run` copies only `ReliefParams` fields) → keep `app_gradio.py`/`service.py` in sync or accept they're legacy.
 - Legacy fields ignored: `tiling, refine, depth_smooth, depth_compress, normals, facial_detail`. Only `tile_detail` tiles.
 
 ## 6. Models
 
 - **Local (`models.py`)**: lazy `lru_cache` loaders, `DEVICE = cuda|cpu`, outputs numpy in [0,1] at input size (depth: larger = nearer). Template in FEATURE_PLAYBOOK §5.
+- **Relief engine**: `data/models/relief_net/` (not in git), checked by `model_manager.relief_net_present()`; missing files → Clay mode falls back to DA-V2-L with a note.
 - **Core gate (`model_manager.py`)**: `CORE_REPOS` = BiRefNet + DA-V2. `status()` reports only these. Other HF models download silently on first use.
 - **ComfyUI weights**: `comfy_manager` `*_MODELS` dicts → `COMFY_DIR/models/<subdir>/`. See FEATURE_PLAYBOOK §3.2.
 - **TTS (`models_tts.py`)**: Qwen3-TTS 1.7B (design/preset/clone) + MMS (hin/urd/eng). Hindi/Urdu route to MMS first. To add an MMS language: `_MMS_REPO`, `_MMS_NAME`, `text_to_speech._MMS_LANGUAGES`, and replace the `"hi" if Hindi else "ur"` ternary.
@@ -116,7 +119,7 @@ get(); preview_url()
 
 - In `server.py`, **above** the `_DIST` mount at the end of the file (or it's shadowed by the static UI).
 - Client wrapper in `web/src/api.ts` (its `j()` helper loses backend error detail; throw on `data.error` like `runFeature` if you need it).
-- Any file-serving route needs a path containment check (`get_artifact` has none; don't copy it).
+- Any file-serving route needs a path containment check: resolve the path and test that the root is one of its parents, as `get_artifact` does.
 - Update ARCHITECTURE.md §5.
 
 ## 8. Env vars, paths, ports
@@ -144,5 +147,6 @@ Ports: API 8000 · Gradio 7860 · ComfyUI 8188 · llama-server 8899 · Vite 5173
 
 - `RELIEF_BACKEND=lite python test_geom.py`: geometry round-trip, uint16 + watertight STL.
 - `python test_pipeline.py`: `generate_relief(backend="lite")`, 16-bit PNG + watertight STL.
-- `python test_features.py`: **currently fails** (asserts ≥8 relief params, relief has 6; reads `make_solid`, no longer a relief param). It also resolves `"auto"`, so it runs full models on the box.
+- `python test_features.py`: the `relief` feature through the registry. It resolves `"auto"`, so it runs full models on the box.
+- `python test_outline.py`, `test_polish.py`, `test_relief_windows.py`, `test_relief_picture.py`, `RELIEF_BACKEND=lite python test_clay.py`: Clay mode.
 - Not testable on the Mac: torch models, ComfyUI, TTS, CUDA llama.cpp, VRAM, texture bake. Verify on the box.

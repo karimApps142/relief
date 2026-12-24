@@ -2,8 +2,10 @@
 
 A local, GPU-backed AI studio with a schema-driven React UI. Modular features:
 
-- **Image → Relief** — a photo becomes a clean bas-relief **heightmap** (16-bit PNG) + **STL**
-  (and a 3D preview), ready for CNC carving / 3D printing. Depth-driven (monocular depth + tiling).
+- **Image → Relief** — a grey clay picture (made from any photo with ChatGPT or Nano Banana and the
+  prompts in the app) becomes a clean **heightmap** (16-bit PNG, TIFF, BMP) + **STL** with a live 3D
+  view, ready for CNC carving. Our own relief network reads the heights
+  ([docs/RELIEF_ENGINE.md](docs/RELIEF_ENGINE.md)). Photo mode estimates the depth of a normal photo.
 - **Text → Image**, **Image → Image**, **Upscale** — backed by **Krea-2-Turbo (GGUF)** running in
   a ComfyUI engine that the app installs, downloads, and launches for you (you never open ComfyUI).
 - **Chat** — a ChatGPT-style conversation with **Bonsai 27B** (Prism ML's ternary / 1-bit
@@ -29,10 +31,11 @@ start.bat
 ./start.sh
 ```
 
-Then open **http://localhost:8000** (or, on the box via Tailscale, **http://100.88.161.66:8000**).
+Then open **http://localhost:8000** (or the box's own address, port 8000).
 
 > First run: on the **Relief** tab click **Download models** (BiRefNet + Depth-Anything, ~2.3 GB)
-> for full quality. For the image tabs, the **Set up the image engine** wizard installs ComfyUI and
+> and copy the relief engine's files to `data/models/relief_net/` (they are not in git); without them
+> Clay mode uses the older way. For the image tabs, the **Set up the image engine** wizard installs ComfyUI and
 > downloads the Krea models — all from buttons in the UI. No env vars needed.
 
 ## Manual launch (what the launcher runs)

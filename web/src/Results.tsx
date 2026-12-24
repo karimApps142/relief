@@ -267,7 +267,29 @@ function RunView({ p, elapsed, runState, fid, engine, onCancel, header }: {
 // Clay relief result: one large 3D view, the Geometry Fine Tune sliders beside it (they
 // re-render the relief live through the studio's retune loop), small download buttons.
 const FT_KEYS = ['ft_brightness', 'ft_contrast', 'ft_intensity', 'ft_highlights', 'ft_shadows', 'ft_midtones']
-const DOWNLOADS: Array<[string, string]> = [['heightmap', 'Heightmap PNG'], ['stl', 'STL'], ['shaded', 'Image']]
+// [artifact, file ending, label, which programs want it]. The server makes .tif / .bmp from the stored PNG.
+const DOWNLOADS: Array<[string, string, string, string]> = [
+  ['heightmap', '', 'PNG 16-bit', 'Heightmap for LightBurn and most programs'],
+  ['heightmap', '.tif', 'TIFF 16-bit', 'Heightmap for Aspire, ArtCAM, Carveco'],
+  ['heightmap', '.bmp', 'BMP 8-bit', 'Heightmap for JDPaint, Mach3, EZCAD'],
+  ['stl', '', 'STL', '3D model for VCarve, Fusion and other CAM programs'],
+  ['shaded', '', 'Image', 'Picture of the relief']]
+const withEnding = (url: string, end: string) => (end ? url.replace(/\.png(?=\?|$)/, end) : url)
+
+// The files for the machine. They wait while a slider change is still being written into them.
+function Downloads({ s, rec }: { s: Studio; rec: RunRecord }) {
+  const dl: React.CSSProperties = { height: 30, padding: '0 11px', display: 'inline-flex', alignItems: 'center', gap: 6, borderRadius: 9, border: '1px solid var(--hf-border)', background: 'var(--hf-surface-1)', color: 'var(--hf-text-secondary)', font: '600 12px var(--hf-font-sans)', textDecoration: 'none' }
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', ...(s.filesOld ? { opacity: 0.45, pointerEvents: 'none' } : {}) }}>
+      <span style={{ ...eyebrow, marginRight: 4 }}>{s.filesOld ? 'Updating files…' : 'Download'}</span>
+      {DOWNLOADS.filter(([k]) => rec.artifacts[k]).map(([k, end, label, use]) => (
+        <a key={k + end} href={withEnding(rec.artifacts[k], end)} download title={use} style={dl}>
+          <Icon name="download" size={14} />{label}
+        </a>
+      ))}
+    </div>
+  )
+}
 
 function isClayView(rec: RunRecord): boolean {
   return rec.feature === 'relief' && (!!rec.artifacts.relief3d || (rec.meta?.params?.mode === 'clay' && !!rec.artifacts.preview3d))
@@ -284,19 +306,11 @@ function ClayResultView({ s, rec }: { s: Studio; rec: RunRecord }) {
   const depthRatio = widthMm > 0 ? Math.min(0.5, depthMm / widthMm) : 0.06
   const url = rec.artifacts.relief3d || rec.artifacts.preview3d
   const changed = FT_KEYS.some((k) => Number(v[k] || 0) !== 0)
-  const dl: React.CSSProperties = { height: 30, padding: '0 11px', display: 'inline-flex', alignItems: 'center', gap: 6, borderRadius: 9, border: '1px solid var(--hf-border)', background: 'var(--hf-surface-1)', color: 'var(--hf-text-secondary)', font: '600 12px var(--hf-font-sans)', textDecoration: 'none' }
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 300px', gap: 14, height: 'calc(100vh - 210px)', minHeight: 520 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minHeight: 0 }}>
         <div style={{ flex: 1, minHeight: 0, borderRadius: 16, background: '#16161a' }}><Suspense fallback={null}><ReliefViewer url={url} depthRatio={depthRatio} busy={s.tuning} /></Suspense></div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span style={{ ...eyebrow, marginRight: 4 }}>Download</span>
-          {DOWNLOADS.filter(([k]) => rec.artifacts[k]).map(([k, label]) => (
-            <a key={k} href={rec.artifacts[k]} download title={`Download ${rec.artifacts[k].split('/').pop()?.split('?')[0]}`} style={dl}>
-              <Icon name="download" size={14} />{label}
-            </a>
-          ))}
-        </div>
+        <Downloads s={s} rec={rec} />
       </div>
       <div style={{ border: '1px solid var(--hf-border)', borderRadius: 16, background: 'var(--hf-surface-1)', boxShadow: 'var(--hf-sheen-top)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <div style={{ padding: '15px 17px 12px', borderBottom: '1px solid var(--hf-border-subtle)', display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -308,7 +322,7 @@ function ClayResultView({ s, rec }: { s: Studio; rec: RunRecord }) {
             <ParamField key={p.name} p={{ ...p, help: undefined }} value={v[p.name] ?? p.default} onChange={(x) => s.setVal(p.name, x)} />
           ))}
           <span style={{ font: '400 11.5px var(--hf-font-sans)', color: 'var(--hf-text-tertiary)', lineHeight: 1.45 }}>
-            The 3D view follows the sliders live. The heightmap and STL downloads are rebuilt about a second after you stop.
+            The 3D view follows the sliders live. The files are rebuilt after you stop; the download buttons wait until they are ready.
           </span>
         </div>
         <div style={{ padding: '12px 17px', borderTop: '1px solid var(--hf-border-subtle)' }}>
@@ -394,6 +408,7 @@ function ResultsBody({ s }: { s: Studio }) {
           ? <BeforeAfter before={before} after={compareArt[1]} onExpand={() => setZoom(true)} />
           : arts.map(([name, url]) => <ArtifactCard key={name} name={name} url={url} />)}
       </div>}
+      {f.id === 'relief' && !isClayView(rec) && <Downloads s={s} rec={rec} />}
 
       {meta.notice && (
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: '12px 14px', borderRadius: 12, border: '1px solid var(--hf-warning)', background: 'var(--hf-warning-dim)', color: 'var(--hf-text-primary)', font: '500 13px/1.5 var(--hf-font-sans)' }}>

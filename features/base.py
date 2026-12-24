@@ -39,7 +39,7 @@ class ParamSpec:
     help: str = ""
     suffix: str = ""              # unit shown after the value, e.g. " mm", " px"
     placeholder: str = ""
-    depends_on: dict = None       # {"param": <name>, "value": <v>} → conditional visibility
+    depends_on: dict = None       # {"param": <name>, "value": <v> or [<v>, ...]} → conditional visibility
 
     def as_dict(self):
         d = asdict(self)

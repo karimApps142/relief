@@ -11,6 +11,7 @@ Start with the repo-root `CLAUDE.md` (commands, critical rules). Then read only 
 | [FRONTEND.md](FRONTEND.md) | Any `web/src` change: schema → controls, results rendering, hardcoded ids |
 | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | Before trusting a behaviour; bugs and traps by area |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Code map: symbols per subsystem, HTTP API, feature catalog, models, deployment |
+| [RELIEF_ENGINE.md](RELIEF_ENGINE.md) | Clay mode: picture → height map with our own network, clean-up, settings, CNC files |
 | [RELIEF_QUALITY_RESEARCH.md](RELIEF_QUALITY_RESEARCH.md) | Relief algorithm rationale (mostly current) |
 
 ## Stale (history and rationale only, verify before trusting)

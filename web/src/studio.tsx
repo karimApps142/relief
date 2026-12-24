@@ -29,6 +29,7 @@ export function useStudio() {
   const [previews2, setPreviews2] = useState<Record<string, string>>({})
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [filesOld, setFilesOld] = useState(false)      // a slider change is not in the download files yet
   const [sysOpen, setSysOpen] = useState(false)
 
   const [runState, setRunState] = useState<RunState>('idle')
@@ -114,6 +115,8 @@ export function useStudio() {
       const rec = js.find((r) => r.job === prev.id)
       if (!rec) { addToast('info', `${prev.name} stopped on the box (failed or cancelled).`); return }
       if (view.current.runState === 'idle' && !view.current.record) {
+        // its settings, not ours: otherwise the live re-tune below rebuilds its files with our sliders
+        setValues((s) => ({ ...s, [rec.feature]: { ...s[rec.feature], ...rec.meta.params } }))
         setActiveId(rec.feature); setRecord({ ...rec, input: prev.input }); setRunState('result')
         addToast('success', `${prev.name} finished on the box · ${fmtDur(rec.meta.duration_s)}`)
       } else {
@@ -226,8 +229,9 @@ export function useStudio() {
   const tune = useRef({ job: '', live: '', final: '', busy: false, pendLive: false, pendFinal: false,
     tLive: 0 as any, tFinal: 0 as any })
   const CLAY_LIVE = ['clay_mix', 'clay_detail', 'clay_profile', 'clay_smooth', 'clay_pit', 'clay_curve',
-    'ft_brightness', 'ft_contrast', 'ft_intensity', 'ft_highlights', 'ft_shadows', 'ft_midtones']
-  const CLAY_FINAL = [...CLAY_LIVE, 'relief_depth_mm', 'pixel_mm']
+    'flat_areas', 'groove', 'clay_base', 'low_relief',
+    'ft_brightness', 'ft_contrast', 'ft_intensity', 'ft_highlights', 'ft_shadows', 'ft_midtones', 'carve_side']
+  const CLAY_FINAL = [...CLAY_LIVE, 'relief_depth_mm', 'pixel_mm', 'out_size', 'stl_full', 'make_solid']
   const keyOf = (v: Record<string, any>, keys: string[]) => JSON.stringify(keys.map((k) => v?.[k]))
 
   const sendTune = useCallback(async (final: boolean) => {
@@ -235,6 +239,7 @@ export function useStudio() {
     if (t.busy) { if (final) t.pendFinal = true; else t.pendLive = true; return }
     const job = t.job
     const v = { ...(valuesRef.current['relief'] || {}) }
+    if (keyOf(v, final ? CLAY_FINAL : CLAY_LIVE) === (final ? t.final : t.live)) return       // already done
     t.busy = true; setTuning(true)
     let retry = false
     try {
@@ -250,10 +255,10 @@ export function useStudio() {
       }
     } catch (e: any) {
       if (e instanceof BusyError) retry = true
-      else addToast('danger', `Live update failed: ${e.message || e}`)
+      else { addToast('danger', `Live update failed: ${e.message || e}`); if (final) setFilesOld(false) }
     } finally {
       t.busy = false
-      if (retry) { if (final) t.pendFinal = true; else t.pendLive = true; setTimeout(() => sendTune(final), 400) }
+      if (retry) { if (final) t.pendFinal = true; else t.pendLive = true; setTimeout(() => sendTune(final), 1000) }
       else if (t.pendLive) { t.pendLive = false; sendTune(false) }
       else if (t.pendFinal) { t.pendFinal = false; sendTune(true) }
       if (!t.busy) setTuning(false)
@@ -266,7 +271,7 @@ export function useStudio() {
     const rec = record
     const ok = activeId === 'relief' && runState === 'result' && !!rec && rec.feature === 'relief'
       && rec.meta?.params?.mode === 'clay'
-    if (!ok || !rec) { t.job = ''; return }
+    if (!ok || !rec) { t.job = ''; setFilesOld(false); return }
     if (t.job !== rec.job) {               // a new result: its own settings are the baseline
       const base = { ...v, ...rec.meta.params }
       t.job = rec.job; t.live = keyOf(base, CLAY_LIVE); t.final = keyOf(base, CLAY_FINAL)
@@ -274,13 +279,15 @@ export function useStudio() {
     }
     const liveChanged = keyOf(v, CLAY_LIVE) !== t.live
     const finalChanged = keyOf(v, CLAY_FINAL) !== t.final
+    setFilesOld(finalChanged)
     if (liveChanged) { clearTimeout(t.tLive); t.tLive = setTimeout(() => sendTune(false), 120) }
     if (finalChanged) { clearTimeout(t.tFinal); t.tFinal = setTimeout(() => sendTune(true), 900) }
   }, [values, record, activeId, runState, sendTune])
 
   const rerun = useCallback((rec: RunRecord) => {
-    setActiveId(rec.feature); setRunState('idle'); setRecord(null); setError(''); setProgress(null)
+    setActiveId(rec.feature); setError(''); setProgress(null)
     if (rec.meta?.params) setValues((s) => ({ ...s, [rec.feature]: { ...s[rec.feature], ...rec.meta.params } }))
+    setRecord({ ...rec, input: rec.input ?? '' }); setRunState('result')                // its files are still on the box: show and offer them again
   }, [])
 
   return {
@@ -288,7 +295,7 @@ export function useStudio() {
     file: files[activeId] || null, preview: previews[activeId] || '',
     file2: files2[activeId] || null, preview2: previews2[activeId] || '',
     advancedOpen, setAdvancedOpen, historyOpen, setHistoryOpen, sysOpen, setSysOpen,
-    runState, record, error, progress, elapsed, running, live, watching, watch, watchCancel, tuning,
+    runState, record, error, progress, elapsed, running, live, watching, watch, watchCancel, tuning, filesOld,
     comfy, models, system, jobs, toasts, bootErr,
     selectFeature, setVal, onUpload, onUpload2, generate, cancel, downloadWeights, doComfy, rerun, addToast,
   }

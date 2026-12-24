@@ -329,7 +329,10 @@ export async function runFeature(
 // Live re-tune of a Clay-mode relief job: final=false → quick shaded preview only;
 // final=true → full heightmap + shaded + STL and the updated record. 409 = busy, retry later.
 export class BusyError extends Error {}
-export type ClayPrompt = { id: string; name: string; note: string; text: string; source: 'builtin' | 'local' }
+export type ClayPrompt = {
+  id: string; name: string; note: string; text: string; source: 'builtin' | 'local'
+  template?: string; faults?: { label: string; line: string }[]   // repair prompt: `{line}` in template = the picked fault
+}
 export async function getClayPrompts(): Promise<ClayPrompt[]> {
   const r = await fetch('/api/clay-prompts')
   if (!r.ok) throw new Error(`HTTP ${r.status}`)

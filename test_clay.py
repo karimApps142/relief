@@ -1,7 +1,9 @@
-"""test_clay.py — Clay-render relief mode (relief_clay + pipeline mode="clay"). CPU, lite.
+"""test_clay.py — Clay mode the older way (relief_clay: Depth Anything + brightness), CPU, lite.
+The relief engine, now the default, is tested in test_relief_picture.py.
 Run: RELIEF_BACKEND=lite python test_clay.py"""
 import os
 os.environ.setdefault("RELIEF_BACKEND", "lite")
+os.environ["RELIEF_OUT_ROOT"], os.environ["RELIEF_LOG_FILE"] = "out/jobs", "out/server.log"      # not the app's own history and log
 import numpy as np
 import cv2
 from PIL import Image
@@ -70,7 +72,9 @@ assert (sil7 == inside).mean() > 0.99 and np.all(h7[~sil7] == 0)
 print("7 mask fallback ok")
 
 # 8. pipeline end-to-end in clay mode (lite backend), cached re-tune
-from pipeline import generate_relief, ReliefParams
+import functools
+from pipeline import generate_relief, ReliefParams as Params
+ReliefParams = functools.partial(Params, clay_model="v2l")          # everything below: the older way
 os.makedirs("out", exist_ok=True)
 Image.fromarray(rgb).save("out/clay_input.png")
 rp = ReliefParams(mode="clay", colormap="off", make_preview=False)
@@ -87,8 +91,14 @@ print("8 pipeline clay mode ok")
 from features.relief import ReliefFeature
 f = ReliefFeature()
 names = {p.name: p for p in f.params}
-assert names["clay_mix"].depends_on == {"param": "mode", "value": "clay"}
+assert names["clay_mix"].depends_on == {"param": "clay_model", "value": ["v2l", "da3mono"]}
+assert names["clay_model"].depends_on == {"param": "mode", "value": "clay"}
 assert names["tile_detail"].depends_on == {"param": "mode", "value": "photo"}
+for q in names.values():                                        # a misspelt value would hide a slider for good
+    if q.depends_on:
+        want = q.depends_on["value"]
+        choices = {x["value"] for x in names[q.depends_on["param"]].choices}
+        assert set(want if isinstance(want, list) else [want]) <= choices, (q.name, q.depends_on)
 c = f.coerce({"mode": "clay", "clay_res": "999"})
 assert c["clay_res"] == "1260" and c["mode"] == "clay"
 print("9 schema ok")
@@ -140,7 +150,7 @@ rp_p = ReliefParams(mode="clay", colormap="off", make_preview=True, ft_brightnes
 live2 = clay_retune("out/clay_input.png", "out/clay", rp_p, backend="lite", final=False)
 assert set(live2) == {"shaded", "relief3d"}
 p3 = np.asarray(Image.open(live2["relief3d"]).convert("RGB")).astype(np.int32)
-assert max(p3.shape[:2]) == min(384, max(H, W)) and p3[..., 2].max() == 0   # R=hi, G=lo, B=0
+assert max(p3.shape[:2]) == max(H, W) and p3[..., 2].max() == 0             # R=hi, G=lo, B=0
 h3 = p3[..., 0] * 256 + p3[..., 1]
 assert h3.max() > 30000 and h3.min() == 0                                    # relief + flat background
 rp3 = ReliefParams(mode="clay", ft_contrast=30, colormap="off", make_preview=False)
@@ -155,12 +165,12 @@ import json, server
 c = TestClient(server.app)
 with open("out/clay_input.png", "rb") as fh:
     r = c.post("/api/features/relief/run", files={"file": ("clay.png", fh, "image/png")},
-               data={"params": json.dumps({"mode": "clay"})})
+               data={"params": json.dumps({"mode": "clay", "clay_model": "v2l"})})
 rec = r.json(); assert list(rec["artifacts"])[:2] == ["relief3d", "shaded"], rec["artifacts"]
-r = c.post("/api/relief/retune", data={"job": rec["job"], "params": json.dumps({"clay_smooth": 0.9}), "final": "0"})
+r = c.post("/api/relief/retune", data={"job": rec["job"], "params": json.dumps({"clay_model": "v2l", "clay_smooth": 0.9}), "final": "0"})
 assert r.status_code == 200 and set(r.json()["artifacts"]) == {"shaded", "relief3d"}, r.text
 assert c.get(r.json()["artifacts"]["shaded"]).status_code == 200
-r = c.post("/api/relief/retune", data={"job": rec["job"], "params": json.dumps({"ft_brightness": 20}), "final": "1"})
+r = c.post("/api/relief/retune", data={"job": rec["job"], "params": json.dumps({"clay_model": "v2l", "ft_brightness": 20}), "final": "1"})
 d = r.json(); assert r.status_code == 200 and d["meta"]["params"]["ft_brightness"] == 20, r.text
 assert c.post("/api/relief/retune", data={"job": "../etc", "params": "{}"}).status_code == 400
 assert c.post("/api/relief/retune", data={"job": "deadbeef0000", "params": "{}"}).status_code == 404
@@ -185,12 +195,14 @@ assert names["clay_tiles"].depends_on == {"param": "clay_model", "value": "v2l"}
 assert _count_passes(ReliefParams(mode="clay")) == 1
 assert _count_passes(ReliefParams(mode="clay", clay_tiles="medium")) == 148
 assert _count_passes(ReliefParams(mode="clay", clay_model="da3mono", clay_tiles="high")) == 1
+assert _count_passes(ReliefParams(mode="clay", clay_model="relief", clay_tiles="high")) == 1
 for kw in (dict(clay_model="da3mono"), dict(clay_tiles="low")):
     a = generate_relief("out/clay_input.png", "out/clay_m", ReliefParams(mode="clay", colormap="off",
                         make_preview=False, **kw), backend="lite")
     assert os.path.exists(a["heightmap"]) and os.path.exists(a["shaded"])
 assert server._model_label(f, f.coerce({"mode": "clay", "clay_model": "da3mono"})) == "Depth-Anything-3 Mono-L · clay"
-assert server._model_label(f, f.coerce({"mode": "clay", "clay_tiles": "low"})).endswith("tiled low")
+assert server._model_label(f, f.coerce({"mode": "clay", "clay_model": "v2l", "clay_tiles": "low"})).endswith("tiled low")
+assert server._model_label(f, f.coerce({"mode": "clay"})) == "Relief engine"
 print("16 model + tiling options ok")
 # 17. output size: 2K/4K heightmap keeps the plate's mm size; STL capped; fast wide blur
 import trimesh, pipeline as pl
@@ -222,13 +234,16 @@ for sg in (12, 40, 90):
     assert np.abs(rcl._blur(x, sg) - ref).max() < 0.05 * (ref.max() - ref.min()) + 1e-4, sg
 with open("out/clay_input.png", "rb") as fh:
     r = c.post("/api/features/relief/run", files={"file": ("clay.png", fh, "image/png")},
-               data={"params": json.dumps({"mode": "clay", "out_size": "2k"})})
-m = r.json()["meta"]; assert m["input_width"] == W and m["dimensions"].startswith("2048") or m["dimensions"].endswith("2048"), m
+               data={"params": json.dumps({"mode": "clay", "clay_model": "v2l", "out_size": "2k"})})
+m = r.json()["meta"]; assert m["input_width"] == W and "2048" in m["dimensions"], m
 print("17 output size ok")
-# 18. clay prompts: built-in v2 always served; local file is optional and validated
+# 18. clay prompts: ours first, always served; the local file is optional and validated
 import clay_prompts
 r = c.get("/api/clay-prompts"); assert r.status_code == 200
-lst = r.json(); assert lst[0]["id"] == "v2" and lst[0]["source"] == "builtin" and "height" in lst[0]["text"]
+lst = r.json(); assert lst[0]["id"] == "v3-ornament" and lst[0]["source"] == "builtin" and "height" in lst[0]["text"]
 assert all(p["source"] in ("builtin", "local") and isinstance(p["text"], str) for p in lst)
+repair = next(p for p in lst if p.get("faults"))
+assert repair["template"].count("{line}") == 1 and "{" not in repair["template"].replace("{line}", "")
+assert all(f["line"].endswith(".") and "eep" in f["line"] for f in repair["faults"]), "every repair says what has to stay"
 print("18 clay prompts ok")
 print("ALL CLAY TESTS PASSED")

@@ -5,6 +5,7 @@ Verified in code on 2026-12-09. Ordered by how likely they are to bite someone a
 ## Runtime / GPU
 1. **No GPU arbitration.** The chat LLM is never stopped by feature runs; `models_tts.unload_tts()` has no callers; local features never free ComfyUI. Any of these can OOM a 12 GB card.
 2. **No request lock.** Concurrent runs share VRAM, `relief_progress`, ComfyUI progress and `pipeline._RAW_CACHE`.
+   On Windows a full card raises no error: torch spills into shared system memory and everything becomes many times slower. Test scripts beside another GPU job should set `torch.cuda.set_per_process_memory_fraction`.
 3. **Permanent CUDA context** (~0.5–1 GB) after the first in-process torch op. Use a subprocess for torch stages before heavy ComfyUI graphs.
 4. `comfy_manager.ensure_running()` swallows start failures and can return while ComfyUI is still warming; the first `/prompt` may fail.
 5. `set_resident` is telemetry only and goes stale (never reset after a job).
@@ -15,11 +16,11 @@ Verified in code on 2026-12-09. Ordered by how likely they are to bite someone a
 8. `_model_label` is wrong for `relight`, `portrait`, `image3d` (shows Krea) and empty for local features without `depth_model`. TTS labels are stale (shows Chatterbox/Parler; code uses Qwen3-TTS/MMS).
 9. Random seeds are recorded as `0` in `job.json` (no feature writes the resolved seed back).
 10. `file_size` double-counts duplicate artifact paths (`image3d` `model_glb` == `preview3d`).
-11. `get_artifact` has no path containment check; CORS is `*`.
+11. CORS is `*`. (`get_artifact` path containment: fixed.)
 12. `RELIEF_BACKEND=lite` does not force lite for features that pass `"auto"` (all `/api` features).
 
-## Tests
-13. `test_features.py` fails: asserts `len(params) >= 8` (relief has 6) and reads `make_solid` (no longer a relief param).
+## Relief engine
+13. The network's files (`data/models/relief_net/`) are not in git. A new machine has no relief engine until they are copied by hand; Clay mode then falls back to DA-V2-L (non-commercial licence) with a note. **Download models** (BiRefNet + DA-V2-L) is needed too: without it the program stays in lite mode, and Clay mode gives only a rough stand-in, also with a note.
 
 ## Frontend
 14. Switching features mid-run doesn't bump `runId`: the old result shows under the newly selected feature. The rail isn't disabled while running.

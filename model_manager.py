@@ -9,6 +9,7 @@ legacy normals path but is NOT required for depth relief, so it does not gate `f
 Sapiens / DA3 are selected per-run and download themselves on first use.
 """
 import threading
+from pathlib import Path
 from huggingface_hub import snapshot_download
 
 HF_REPOS = {                                    # everything the relief stack can use
@@ -22,6 +23,9 @@ HF_REPOS = {                                    # everything the relief stack ca
 }
 # CORE = the minimum for full-quality depth relief; this is what gates lite→full.
 CORE_REPOS = {k: HF_REPOS[k] for k in ("birefnet", "depth_anything")}
+# Our own relief network (Clay mode, relief_net.py): relief_net.pt + da2s/. Trained by us, not on any hub and
+# not in git, so it does not gate anything: without it Clay mode falls back to Depth-Anything-V2.
+RELIEF_NET = Path(__file__).resolve().parent / "data" / "models" / "relief_net"
 
 _lock = threading.Lock()
 _task = {"running": False, "log": [], "error": None, "done": False}
@@ -34,6 +38,10 @@ def _repo_present(repo) -> bool:
         return True
     except Exception:
         return False
+
+
+def relief_net_present() -> bool:
+    return (RELIEF_NET / "relief_net.pt").is_file() and (RELIEF_NET / "da2s" / "config.json").is_file()
 
 
 def models_present() -> bool:

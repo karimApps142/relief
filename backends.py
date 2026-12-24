@@ -54,6 +54,14 @@ class LiteBackend:
     def estimate_parts(self, image: Image.Image):
         return None                                 # no face parsing in lite mode
 
+    def has_relief_net(self):
+        return True                                 # stand-in below, so the whole Clay flow runs on the Mac
+
+    def relief_height(self, grey, sil, hint=-1.0):
+        # crude: the brightness itself, its broad part taken inside the subject only
+        broad = cv2.GaussianBlur(grey * sil, (0, 0), 8) / np.maximum(cv2.GaussianBlur(sil, (0, 0), 8), 1e-3)
+        return ((0.6 * broad + 0.4 * grey) * sil).astype(np.float32)
+
 
 # ---------------- FULL (GPU, real models) ----------------
 class FullBackend:
@@ -108,6 +116,15 @@ class FullBackend:
             return self._m.estimate_depth_sapiens(image)
         except Exception:
             return self._m.estimate_depth(image)       # fallback: Depth-Anything-V2
+
+    def has_relief_net(self):
+        import model_manager
+        return model_manager.relief_net_present()
+
+    def relief_height(self, grey, sil, hint=-1.0):
+        """Heights of a grey relief picture by our own network, at the size it worked at."""
+        import relief_net
+        return relief_net.predict(grey, sil, hint)
 
     def estimate_parts(self, image):
         try:

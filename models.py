@@ -8,6 +8,7 @@ Needs requirements-gpu.txt (torch/diffusers/transformers).
 """
 import functools
 import gc
+import sys
 import numpy as np
 import cv2
 import torch
@@ -22,6 +23,8 @@ def unload_all():
                _face_parser, _sapiens_depth, _sapiens_normal, _da3,
                _face_restore_model, _face_helper):
         fn.cache_clear()
+    if "relief_net" in sys.modules:             # our own network, loaded by relief_net.py
+        sys.modules["relief_net"].unload()
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
