@@ -16,8 +16,10 @@ export type ParamSpec = {
   help?: string
   suffix?: string
   placeholder?: string
-  depends_on?: { param: string; value: any } | null
+  depends_on?: Condition | null
 }
+
+export type Condition = { param: string; value: any; or?: Condition }
 
 export type FeatureSchema = {
   id: string

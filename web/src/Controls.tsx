@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Studio } from './studio'
-import type { Choice, ParamSpec, RunRecord, UploadProgress } from './api'
+import type { Choice, Condition, ParamSpec, RunRecord, UploadProgress } from './api'
 import { choiceList, choiceLabel, getLoras, uploadLora, fmtDur } from './api'
 import { Button, Switch, Slider, Segmented, Select } from './ds'
 import { Icon, featureIcon } from './icons'
@@ -345,11 +345,13 @@ export default function Controls({ s }: { s: Studio }) {
   // A param is visible only if its condition holds AND the param it depends on is itself
   // visible (e.g. relief's DA3 variant hides when Clay mode hides the Depth model picker).
   const visible = (p: ParamSpec, seen: string[] = []): boolean => {
-    if (!p.depends_on) return true
-    const parent = f.params.find((x) => x.name === p.depends_on!.param)
-    if (parent && !seen.includes(parent.name) && !visible(parent, [...seen, p.name])) return false
-    const want = p.depends_on.value                  // one value, or a list of values that all show it
-    return (Array.isArray(want) ? want : [want]).includes(effective(p.depends_on.param))
+    const holds = (c: Condition): boolean => {
+      if (c.or && holds(c.or)) return true
+      const parent = f.params.find((x) => x.name === c.param)
+      if (parent && !seen.includes(parent.name) && !visible(parent, [...seen, p.name])) return false
+      return (Array.isArray(c.value) ? c.value : [c.value]).includes(effective(c.param))   // one value, or a list of them
+    }
+    return !p.depends_on || holds(p.depends_on)
   }
   const k2eModels = Object.values(s.comfy?.krea2_edit_models || {})
   const krea2EditReady = !!s.comfy?.nodes?.krea2edit && k2eModels.length > 0 && k2eModels.every(Boolean)

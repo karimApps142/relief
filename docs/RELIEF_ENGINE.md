@@ -2,7 +2,8 @@
 
 How a grey picture of a relief becomes a height map that is ready to carve. This is the default way of the
 `relief` feature (`mode="clay"`, `clay_model="relief"`). The older ways (`v2l`, `da3mono`) are in
-ARCHITECTURE.md §4.3, Photo mode is untouched.
+ARCHITECTURE.md §4.3. `mode="photo_relief"` (**Photo**) makes the relief straight from a photo, see below;
+`mode="photo"` (**Photo (older)**) is the tiled depth from before the engine.
 
 The program does not make pictures. The client turns a photo into a grey clay picture with ChatGPT or Nano
 Banana and one of our prompts (`clay_prompts.py`, shown under **Picture prompts**).
@@ -71,6 +72,27 @@ panels, figures, flowers, lettering) and hand-made carvings are rendered as clay
 material grey, blur, grain and JPEG damage; the network learns the height behind the picture. To use a new
 version, copy its `relief_net.pt` over the old file and restart the server.
 
+## Photo mode (`mode="photo_relief"`, `relief_photo.py`)
+
+For one person, animal, medal or carving in an ordinary photo. Clean-up, sliders, 3D view, retune and files are those
+of the engine; only steps 2 and 3 differ:
+
+1. **Shape:** `backends.*.photo_relief` → `models.photo_relief`: **Depthue Relief 2** reads the whole photo at 770 px.
+   It gives smooth forms on a flat background and ignores stains, but fine lines come out soft.
+2. **Cut-out** (`cut_out`): the BiRefNet mask, plus parts it left out that a plain ground sets apart *and* that stand up
+   from the ground (leaves beside a head, not a shadow). With `background=auto` a photo whose surroundings are not flat
+   is relief all over and is kept whole.
+3. **Fine detail** (`with_detail`): `photo_detail` (0.5, slider **Photo detail**) times the small shapes our own network
+   reads from the same photo. More brings feathers and lettering, but also stains and grain. It is live: both readings
+   are cached.
+
+On clay pictures our network alone is clearly better (test of 2026-12-26 on reliefs with known heights, correlation
+.93 against .69 on made-up ones, .79 against .55 on hand-made ones), so Clay mode stays the default.
+
+**Weights:** `depthue/depthue-relief-2` (99 MB, Apache-2.0) at a fixed version, fetched into `data/models/depthue/` on
+first use (`model_manager.fetch_depthue`). Keep its `LICENSE` and `NOTICE` there. Without our own network the mode still
+runs, without the fine detail and with a note.
+
 ## Files for the machine
 
 `_export_relief` writes a 16-bit PNG with its real size (DPI) and the STL. `GET /api/jobs/<job>/<name>.tif` and
@@ -87,5 +109,5 @@ version, copy its `relief_net.pt` over the old file and restart the server.
 ## Tests
 
 `python test_outline.py`, `python test_polish.py`, `python test_relief_windows.py`, `python test_relief_picture.py`
-(the whole way with the lite stand-in), `RELIEF_BACKEND=lite python test_clay.py` (the older way, retune, prompts). The network itself is only
+(the whole way with the lite stand-in), `python test_relief_photo.py` (Photo mode), `RELIEF_BACKEND=lite python test_clay.py` (the older way, retune, prompts). The network itself is only
 tested on the box.

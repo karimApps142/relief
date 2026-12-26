@@ -6,9 +6,13 @@ exposes the relief params as a UI schema and adapts run() to the Feature contrac
 from pathlib import Path
 from .base import Feature, ParamSpec
 
-# when a setting shows: Clay mode | Clay mode with our relief engine | Clay mode the way before it
+# when a setting shows: Clay mode | Photo mode of the relief engine | either | Clay mode with our relief engine |
+# that or Photo | Clay mode the way before it
 CLAY = {"param": "mode", "value": "clay"}
-ENGINE = {"param": "clay_model", "value": "relief"}
+PHOTO = {"param": "mode", "value": "photo_relief"}
+LIVE = {"param": "mode", "value": ["clay", "photo_relief"]}
+CLAY_ENGINE = {"param": "clay_model", "value": "relief"}
+ENGINE = {**CLAY_ENGINE, "or": PHOTO}
 OLDER = {"param": "clay_model", "value": ["v2l", "da3mono"]}
 
 
@@ -17,16 +21,17 @@ class ReliefFeature(Feature):
     name = "Image → Relief"
     description = ("Turns a picture into a 16-bit heightmap and an STL for CNC carving. Clay mode reads a grey "
                    "clay or stone relief picture with our own relief engine: flat fields, round ornaments, "
-                   "clean walls. Photo mode estimates the depth of a normal photo.")
+                   "clean walls. Photo mode makes the relief straight from a normal photo.")
     inputs = ["image"]
     engine = "local"
     icon = "box"
     est_runtime = "~5 s – 4 min"
     vram = "~2–4 GB"
-    output_kinds = ["Heightmap PNG", "STL mesh", "Shaded + 3D preview (Clay mode)"]
+    output_kinds = ["Heightmap PNG", "STL mesh", "Shaded + 3D preview"]
     guide = [
         {"h": "1. Make the picture", "b": "Open Picture prompts, copy one into ChatGPT or Nano Banana together "
-                                          "with your photo, and download the result in the largest size."},
+                                          "with your photo, and download the result in the largest size. In a hurry: "
+                                          "set Mode to Photo and use the photo itself."},
         {"h": "2. Check it", "b": "Good pictures are grey on black, seen straight from the front, with one even "
                                   "grey for every flat area. 1500 px or more gives the finest detail."},
         {"h": "3. Generate and tune", "b": "The sliders and the fine tune beside the 3D view update the relief live. "
@@ -43,9 +48,14 @@ class ReliefFeature(Feature):
                             "desc": "Best quality. For a grey picture that looks like a clay or stone "
                                     "relief on black. Make it from any photo with ChatGPT or Nano "
                                     "Banana and the picture prompts below."},
-                           {"value": "photo", "label": "Photo",
-                            "desc": "For a normal photo as it is. The depth is estimated, so fields and "
-                                    "edges are less clean. Its standard model is licensed for "
+                           {"value": "photo_relief", "label": "Photo",
+                            "desc": "For a normal photo of one person, animal, medal or carving. No clay "
+                                    "picture needed. The background is removed. For panels, buildings and "
+                                    "the sharpest detail, a clay picture is still better. Free for "
+                                    "commercial work."},
+                           {"value": "photo", "label": "Photo (older)",
+                            "desc": "The photo way before that: estimated depth, less clean fields and "
+                                    "edges, no live 3D view. Its standard model is licensed for "
                                     "non-commercial use only."}]),
         ParamSpec("clay_model", "select", "relief", "Engine", control="seg",
                   depends_on=CLAY,
@@ -79,16 +89,20 @@ class ReliefFeature(Feature):
                   depends_on=ENGINE,
                   help="Makes fields that should be flat exactly flat, and puts equal fields on one "
                        "level. Lower it if a gentle curve gets flattened."),
+        ParamSpec("photo_detail", "number", 0.5, "Photo detail", 0.0, 1.0, 0.05, control="slider",
+                  depends_on=PHOTO,
+                  help="How much fine detail is taken from the photo: feathers, fur, folds, lettering. Lower it "
+                       "if stains or grain of the photo show in the relief."),
         ParamSpec("clay_mix", "number", 0.25, "Shading mix", 0.0, 0.6, 0.05, control="slider",
                   depends_on=OLDER,
                   help="How much of the image's brightness goes straight into the height. "
                        "Higher = more surface texture, lower = smoother form from depth."),
         ParamSpec("clay_detail", "number", 0.5, "Carved detail", 0.0, 1.0, 0.05, control="slider",
-                  depends_on=CLAY,
+                  depends_on=LIVE,
                   help="Strength of the small shapes: folds, veins, hair, texture. "
                        "0.5 = as in the picture."),
         ParamSpec("clay_smooth", "number", 0.5, "Smoothness", 0.0, 1.0, 0.05, control="slider",
-                  depends_on=CLAY,
+                  depends_on=LIVE,
                   help="Removes surface noise (ripples, grain, JPEG specks) while keeping carved "
                        "edges. Raise it if faces look bumpy; lower it for sharper texture."),
         ParamSpec("groove", "number", 0.5, "Groove depth", 0.0, 1.0, 0.05, control="slider",
@@ -100,7 +114,7 @@ class ReliefFeature(Feature):
                   help="Stops dark spots (pupils, deep shadows) from carving holes. "
                        "Higher = shallower eyes and creases."),
         ParamSpec("clay_curve", "number", 1.0, "Height curve", 0.6, 1.6, 0.05, control="slider",
-                  depends_on=CLAY,
+                  depends_on=LIVE,
                   help="Above 1 deepens the valleys for a bolder carve; below 1 flattens the "
                        "relief so low areas rise."),
         ParamSpec("clay_base", "number", 0.2, "Base height", 0.0, 0.6, 0.05, control="slider",
@@ -112,25 +126,25 @@ class ReliefFeature(Feature):
                   help="For coins, plaques and shallow cuts: flattens the big forms but keeps the fine "
                        "carving. Use it with a small relief depth."),
         ParamSpec("ft_brightness", "number", 0, "Brightness", -100, 100, 1, control="slider", group="hidden",
-                  depends_on=CLAY,
+                  depends_on=LIVE,
                   help="Fine tune · Raises (+) or lowers (−) the whole relief. Updates live after a result."),
         ParamSpec("ft_contrast", "number", 0, "Contrast", -100, 100, 1, control="slider", group="hidden",
-                  depends_on=CLAY,
+                  depends_on=LIVE,
                   help="Fine tune · Spreads heights apart around mid-height (+) or pulls them together (−). Updates live after a result."),
         ParamSpec("ft_intensity", "number", 0, "Intensity", -100, 100, 1, control="slider", group="hidden",
-                  depends_on=CLAY,
+                  depends_on=LIVE,
                   help="Fine tune · Scales all heights: stronger (+) or softer (−) relief. Updates live after a result."),
         ParamSpec("ft_highlights", "number", 0, "Highlights", -100, 100, 1, control="slider", group="hidden",
-                  depends_on=CLAY,
+                  depends_on=LIVE,
                   help="Fine tune · Lifts (+) or lowers (−) only the highest parts. Updates live after a result."),
         ParamSpec("ft_shadows", "number", 0, "Shadows", -100, 100, 1, control="slider", group="hidden",
-                  depends_on=CLAY,
+                  depends_on=LIVE,
                   help="Fine tune · Lifts (+) or lowers (−) only the lowest parts. Updates live after a result."),
         ParamSpec("ft_midtones", "number", 0, "Midtones", -100, 100, 1, control="slider", group="hidden",
-                  depends_on=CLAY,
+                  depends_on=LIVE,
                   help="Fine tune · Lifts (+) or lowers (−) only the middle heights. Updates live after a result."),
         ParamSpec("picture_kind", "select", "auto", "Picture type", control="seg", group="advanced",
-                  depends_on=ENGINE,
+                  depends_on=CLAY_ENGINE,
                   help="What the grey of the picture means. Auto is right for nearly all pictures.",
                   choices=[{"value": "auto", "label": "Auto", "desc": "The engine judges it itself."},
                            {"value": "clay", "label": "Clay",
@@ -216,7 +230,7 @@ class ReliefFeature(Feature):
         rp = ReliefParams(**{k: v for k, v in params.items() if k in fields})
         rp.clay_res = int(rp.clay_res or 1260)
         rp.colormap = "off"        # heat-map view removed from this feature
-        rp.make_preview = rp.mode == "clay"   # Clay: 3D preview (updates live); Photo: PNG + STL only
+        rp.make_preview = rp.mode != "photo"  # 3D preview (updates live); the older Photo mode: PNG + STL only
         rp.surface_smooth = 0.0    # no polish blur — the tiled depth IS the detail; the hidden
                                    # 0.3 bilateral (sigmaSpace ~5px) was softening the carve
         rp.fig_span = 1.0 - rp.base_height         # Photo mode: the top is exactly the relief depth asked for

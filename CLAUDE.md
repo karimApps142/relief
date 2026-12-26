@@ -7,7 +7,7 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 - Windows box: `start.bat` (git pull, then uvicorn on :8000; needs `.venv\Scripts\python.exe`)
 - UI build (required after any `web/src` change): `cd web && npm run build`
 - UI dev: `cd web && npm run dev` (:5173, proxies `/api` to :8000)
-- Tests (run from repo root, CPU): `RELIEF_BACKEND=lite python test_geom.py`, then `python test_pipeline.py`, `python test_features.py`, `python test_image2svg.py`, `python test_outline.py`, `python test_polish.py`, `python test_relief_windows.py`, `python test_relief_picture.py` and `RELIEF_BACKEND=lite python test_clay.py`. Plain assert scripts; pytest is not configured.
+- Tests (run from repo root, CPU): `RELIEF_BACKEND=lite python test_geom.py`, then `python test_pipeline.py`, `python test_features.py`, `python test_image2svg.py`, `python test_outline.py`, `python test_polish.py`, `python test_relief_windows.py`, `python test_relief_picture.py`, `python test_relief_photo.py` and `RELIEF_BACKEND=lite python test_clay.py`. Plain assert scripts; pytest is not configured.
 - UI typecheck (build does not typecheck): `cd web && npx tsc --noEmit -p .`
 - Legacy Gradio: `python app_gradio.py` (:7860)
 
@@ -19,7 +19,7 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 | One feature | `features/<name>.py` |
 | Relief orchestration, params | `pipeline.py` (`ReliefParams`, `generate_relief`) |
 | Geometry math | `relief_core.py` |
-| Relief engine (Clay mode, default) | `relief_picture.py`, `relief_outline.py`, `relief_net.py`, `relief_windows.py`, `relief_polish.py`; read `docs/RELIEF_ENGINE.md` |
+| Relief engine (Clay mode, default) | `relief_picture.py`, `relief_outline.py`, `relief_net.py`, `relief_windows.py`, `relief_polish.py`; Photo mode `relief_photo.py`; read `docs/RELIEF_ENGINE.md` |
 | The older Clay way | `relief_clay.py` (`clay_model` = `v2l`, `da3mono`) |
 | CNC files: size in the PNG, TIFF/BMP, raised/sunk/mould | `relief_export.py` |
 | Clay-input prompts (ours in code; reference ones local-only in `data/`) | `clay_prompts.py`, `web/src/ClayPrompts.tsx` |

@@ -383,6 +383,8 @@ def _model_label(feat, coerced):
         if feat.id in ("image_edit", "room_mockup", "apply_texture", "relief_ai"):
             return "Qwen-Image-Edit-2511 Q3"
         return "Krea-2-Turbo " + coerced.get("quant", "Q4_K_M")
+    if feat.id == "relief" and coerced.get("mode") == "photo_relief":
+        return "Depthue Relief 2 + relief engine"
     if feat.id == "relief" and coerced.get("mode") == "clay":
         if coerced.get("clay_model") == "relief":
             return "Relief engine"
@@ -541,7 +543,7 @@ def clay_prompts_list():
 
 @app.post("/api/relief/retune")
 async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: str = Form("0")):
-    """Live re-tune of a Clay-mode relief job: re-runs only the last steps on the cached model
+    """Live re-tune of a relief job (Clay picture, or Photo with the relief engine): re-runs only the last steps on the cached model
     results and overwrites that job's files. final=0 -> quick shaded preview; final=1 ->
     full heightmap + shaded + STL, and the job's record is updated."""
     if not re.fullmatch(r"[0-9a-f]{6,32}", job or ""):
@@ -552,14 +554,14 @@ async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: s
     except Exception:
         raise HTTPException(404, "job not found")
     own = (rec.get("meta") or {}).get("params") or {}      # the job's own settings are the base
-    if rec.get("feature") != "relief" or own.get("mode") != "clay":
-        raise HTTPException(400, "not a Clay relief job")
+    if rec.get("feature") != "relief" or own.get("mode") not in ("clay", "photo_relief"):
+        raise HTTPException(400, "not a relief job with live settings")
     inp = next(iter(sorted(out_dir.glob("input_*"))), None)
     if inp is None:
         raise HTTPException(404, "job input image not found")
     feat = REGISTRY["relief"]
     try:                                         # before the lock: a bad value must never leave it locked
-        coerced = feat.coerce({**own, **json.loads(params or "{}"), "mode": "clay"})
+        coerced = feat.coerce({**own, **json.loads(params or "{}"), "mode": own["mode"]})
     except (TypeError, ValueError, OverflowError):
         raise HTTPException(400, "params must be a JSON object with valid values")
     if _CURRENT is not None:

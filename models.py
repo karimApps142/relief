@@ -20,7 +20,7 @@ DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 def unload_all():
     """Free cached models + VRAM. Call between heavy stages on small GPUs."""
     for fn in (_birefnet, _stablenormal, _marigold_normals, _depth_pipe,
-               _face_parser, _sapiens_depth, _sapiens_normal, _da3,
+               _depthue, _face_parser, _sapiens_depth, _sapiens_normal, _da3,
                _face_restore_model, _face_helper):
         fn.cache_clear()
     if "relief_net" in sys.modules:             # our own network, loaded by relief_net.py
@@ -134,6 +134,31 @@ def estimate_depth(image: Image.Image, input_size: int = 518) -> np.ndarray:
     d = torch.nn.functional.interpolate(pred, size=(H0, W0), mode="bicubic",
                                         align_corners=False)[0, 0].float().cpu().numpy()
     return (d - d.min()) / (d.max() - d.min() + 1e-8)
+
+
+# ---------- Photo mode of the relief engine: Depthue Relief 2 (Apache-2.0) ----------
+DEPTHUE_SIZE = 770                                       # long side it was trained and scored at
+
+
+@functools.lru_cache(maxsize=1)
+def _depthue():
+    from transformers import AutoModelForDepthEstimation
+    import model_manager
+    path = str(model_manager.fetch_depthue())
+    return AutoModelForDepthEstimation.from_pretrained(path, local_files_only=True).to(DEVICE).eval()
+
+
+def photo_relief(rgb: np.ndarray) -> np.ndarray:
+    """Heights of a photo (uint8 HxWx3) as a pressed relief: high = near, flat background, no fixed scale."""
+    net = _depthue()
+    H, W = rgb.shape[:2]
+    k = DEPTHUE_SIZE / max(H, W)
+    w, h = (max(14, round(n * k / 14) * 14) for n in (W, H))
+    small = cv2.resize(rgb.astype(np.float32) / 255, (w, h), interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_CUBIC)
+    small = (np.clip(small, 0, 1) - (0.485, 0.456, 0.406)) / (0.229, 0.224, 0.225)
+    x = torch.from_numpy(small.astype(np.float32)).permute(2, 0, 1)[None].to(DEVICE)
+    with torch.inference_mode():
+        return net(pixel_values=x).predicted_depth[0].float().cpu().numpy()
 
 
 # ---------- Stage 3 (optional): face parsing for per-material detail ----------

@@ -5,7 +5,7 @@ A local, GPU-backed AI studio with a schema-driven React UI. Modular features:
 - **Image → Relief** — a grey clay picture (made from any photo with ChatGPT or Nano Banana and the
   prompts in the app) becomes a clean **heightmap** (16-bit PNG, TIFF, BMP) + **STL** with a live 3D
   view, ready for CNC carving. Our own relief network reads the heights
-  ([docs/RELIEF_ENGINE.md](docs/RELIEF_ENGINE.md)). Photo mode estimates the depth of a normal photo.
+  ([docs/RELIEF_ENGINE.md](docs/RELIEF_ENGINE.md)). Photo mode makes the relief straight from a normal photo.
 - **Text → Image**, **Image → Image**, **Upscale** — backed by **Krea-2-Turbo (GGUF)** running in
   a ComfyUI engine that the app installs, downloads, and launches for you (you never open ComfyUI).
 - **Chat** — a ChatGPT-style conversation with **Bonsai 27B** (Prism ML's ternary / 1-bit

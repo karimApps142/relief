@@ -940,6 +940,18 @@ def _read_matte(ai_mask, size):
     return np.clip(_resize(matte, size, cv2.INTER_CUBIC if larger else cv2.INTER_AREA), 0, 1)
 
 
+def by_mask(mask):
+    """Coverage with a smooth outline from the mask of a background-removal network (HxW, 0..1); None when the
+    mask holds nothing or everything."""
+    h, w = mask.shape
+    k = WORK_SIZE / max(h, w) if max(h, w) > LARGE else 1
+    size = (max(1, round(w * k)), max(1, round(h * k)))
+    matte = _read_matte(mask, size)
+    if min(size) < 8 or not 0.002 < (matte > 0.5).mean() < 0.998:
+        return None
+    return _paint(_cut_by_matte(matte), (h, w), (w / size[0], h / size[1]))
+
+
 def subject(rgb, ai_mask=None, mode="auto"):
     """Find the subject in the picture of a relief (uint8, height x width x 3).
 

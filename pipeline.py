@@ -50,7 +50,7 @@ class ReliefParams:
     make_preview: bool = True       # emit the downsampled 3D-preview GLB (off for the lean CNC path)
     backend: str = None             # "lite" | "full" | "auto" | None (env default)
     # --- Clay mode: for pictures that already show a grey clay / stone relief. ---
-    mode: str = "photo"             # photo (tiled depth) | clay
+    mode: str = "photo"             # photo (tiled depth, the older way) | clay | photo_relief (relief_photo.py)
     clay_model: str = "relief"      # relief (our network, relief_picture.py) | the older way, relief_clay.py:
                                     # v2l (DA-V2-L) or da3mono (DA3MONO-LARGE, Apache-2.0) + brightness fusion
     # relief engine only
@@ -60,6 +60,7 @@ class ReliefParams:
     groove: float = 0.5             # depth of the valleys between shapes (0.5 = as read from the picture)
     clay_base: float = 0.2          # height of the lowest field over the plate
     low_relief: float = 0.0         # flatten the big forms, keep the fine carving (coins, plaques)
+    photo_detail: float = 0.5       # photo_relief only: share of the fine shapes read by our own network
     # both ways
     clay_detail: float = 0.5        # strength of the small shapes
     clay_smooth: float = 0.5        # surface-noise removal
@@ -92,10 +93,17 @@ class ReliefParams:
     tiling: bool = True
 
 
+def _clay_like(params):
+    """Clay mode, or Photo mode of the relief engine: outline, cached heights, live sliders, 3D view."""
+    return getattr(params, "mode", "photo") in ("clay", "photo_relief")
+
+
 def _count_passes(params):
     """Exact number of depth forward-passes for this run — drives the tile progress bar.
     tiled_depth = 1 global + coarse grid + fine grid; the face-crop path adds 1 body pass.
     A grid of n×m overlapping tiles is (2n-1)×(2m-1) passes."""
+    if getattr(params, "mode", "photo") == "photo_relief":
+        return 1
     if getattr(params, "mode", "photo") == "clay":
         tiles = getattr(params, "clay_tiles", "off")
         if tiles == "off" or getattr(params, "clay_model", "relief") != "v2l":
@@ -119,10 +127,10 @@ def generate_relief(image_path, out_dir, params: ReliefParams = None, backend=No
     params = params or ReliefParams()
     be = get_backend(backend or getattr(params, "backend", None))
 
-    clay = getattr(params, "mode", "photo") == "clay"
+    clay = _clay_like(params)
     if clay:
         _check_engine(params, be)
-    if clay and params.clay_model == "relief":
+    if clay and (params.mode == "photo_relief" or params.clay_model == "relief"):
         phases = ["Reading heights", "Clean-up", "STL mesh"]
     else:
         phases = ["Depth + tiling" if (not clay or _count_passes(params) > 1) else "Depth",
@@ -160,18 +168,21 @@ def _resize(a, size, up_interp=cv2.INTER_CUBIC):
 
 
 def _generate_relief(image_path, out_dir, params, be):
+    import relief_photo
     import relief_picture
     import relief_progress
     out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
     pic = relief_picture.open_picture(image_path)
     image = Image.fromarray(pic.rgb)
 
-    if getattr(params, "mode", "photo") == "clay":
+    if _clay_like(params):
         relief_progress.phase(0)
         inputs = _clay_inputs(image_path, pic, params, be)
         relief_progress.phase(1)
         height, mask = _clay_finish(pic, inputs, params)
-        if "raw" in inputs:
+        if "fine" in inputs:
+            params.notes += relief_photo.advice(pic)
+        elif "raw" in inputs:
             params.notes += relief_picture.advice(pic, inputs["sil"], inputs["info"])
     else:
         height, mask = _photo_height(image_path, image, params, be)
@@ -196,7 +207,7 @@ def _export_relief(height, mask, out, params, px_mm=None):
     px = float(px_mm if px_mm is not None else params.pixel_mm)
     height, mask = _carve_side(height, mask, params)
     shaded_path = None
-    if getattr(params, "mode", "photo") == "clay":
+    if _clay_like(params):
         import relief_clay
         shaded_path = out / "relief_shaded.png"
         cv2.imwrite(str(shaded_path), cv2.cvtColor(relief_clay.shade(height), cv2.COLOR_RGB2BGR))
@@ -368,6 +379,15 @@ def _clay_depth(image, params, be):
 
 def _check_engine(params, be):
     """Tell the user when the result does not come from the relief engine itself."""
+    lite = ("Lite mode: this is only a rough test result, made from the brightness of the picture and not by the relief "
+            "engine. Do not carve it.")
+    if params.mode == "photo_relief":
+        if not be.has_relief_net():
+            params.notes.append("The relief engine is not installed on this computer, so the finest details of the photo "
+                                "are missing.")
+        elif be.name == "lite":
+            params.notes.append(lite)
+        return
     if params.clay_model != "relief":
         return
     if not be.has_relief_net():
@@ -376,27 +396,34 @@ def _check_engine(params, be):
             "The relief engine is not installed on this computer, so this result was made with the older way (Depth "
             "Anything V2 Large). Its licence does not allow commercial work, and its flat fields and edges are less clean.")
     elif be.name == "lite":
-        params.notes.append(
-            "Lite mode: this is only a rough test result, made from the brightness of the picture and not by the relief "
-            "engine. Do not carve it.")
+        params.notes.append(lite)
 
 
 def _clay_inputs(image_path, pic, params, be):
     """Everything in Clay mode that needs a model, cached so that slider changes never touch the GPU.
-    Relief engine: raw (heights of our network), sil, info. Older way: depth, mask."""
+    Relief engine: raw (heights of our network), sil, info; photo_relief: also fine. Older way: depth, mask."""
     import relief_clay
+    import relief_photo
     import relief_picture
     import relief_progress
-    engine = params.clay_model == "relief"
-    used = (params.picture_kind, params.background) if engine else (int(params.clay_res), params.clay_tiles)
+    photo, engine = params.mode == "photo_relief", params.clay_model == "relief"
+    if photo:
+        used = ("photo_relief", params.background)
+    elif engine:
+        used = ("clay", "relief", params.picture_kind, params.background)
+    else:
+        used = ("clay", params.clay_model, int(params.clay_res), params.clay_tiles)
     try:
-        ckey = (str(image_path), os.path.getmtime(image_path), "clay", params.clay_model, *used)
+        ckey = (str(image_path), os.path.getmtime(image_path), *used)
     except OSError:
         ckey = None
     cache = _RAW_CACHE.get(ckey) if ckey is not None else None
     if cache is None:
         image = Image.fromarray(pic.rgb)
-        if engine:
+        if photo:
+            cache = relief_photo.read(pic, be.photo_relief, be.relief_height if be.has_relief_net() else None,
+                                      params.background, lambda: be.remove_background(image))
+        elif engine:
             sil, info = relief_picture.outline(pic, params.background, lambda: be.remove_background(image))
             raw, sil = relief_picture.raw_height(pic, sil, be.relief_height, params.picture_kind)
             cache = {"raw": raw, "sil": sil, "info": info}
@@ -413,6 +440,7 @@ def _clay_inputs(image_path, pic, params, be):
 def _clay_finish(pic, inputs, params, live=False):
     """Height and mask in Clay mode from the cached model results. live: a small, quick version."""
     import relief_clay
+    import relief_photo
     import relief_picture
     tune = {k: float(getattr(params, "ft_" + k, 0.0) or 0.0) for k in relief_clay.FINE_TUNE_KEYS}
     H, W = pic.rgb.shape[:2]
@@ -420,6 +448,8 @@ def _clay_finish(pic, inputs, params, live=False):
     size = (max(1, round(W * k)), max(1, round(H * k))) if live else _target_size(pic.rgb, params)
     if "raw" in inputs:
         raw, sil = inputs["raw"], inputs["sil"]
+        if "fine" in inputs:
+            raw = relief_photo.with_detail(raw, inputs["fine"], sil, params.photo_detail)
         if live:                                     # polishing the small copy is what makes it quick
             raw, sil = _resize(raw, size, cv2.INTER_LINEAR), _resize(sil, size, cv2.INTER_LINEAR)
         base = 0.0 if inputs["info"].get("full_bleed") else float(params.clay_base)    # no plate shows: no base needed

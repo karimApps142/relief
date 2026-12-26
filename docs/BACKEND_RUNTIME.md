@@ -102,14 +102,14 @@ get(); preview_url()
 
 - `generate_relief(image_path, out_dir, params: ReliefParams, backend)` → depth (single-entry `_RAW_CACHE`) → optional normals (`normal_detail=True`, `normal_source`) → `remove_background` → `rc.tiled_relief_heightmap` → `relief_heightmap.png` (16-bit) → optional `relief_heat.png` → `relief.stl` → optional `preview.glb`, `heat3d.glb`.
 - Clay mode takes its own way: [RELIEF_ENGINE.md](RELIEF_ENGINE.md).
-- The `relief` feature sets `colormap="off"`, `surface_smooth=0.0`; Photo mode returns `heightmap` + `stl`, Clay mode also `relief3d` and `shaded`.
+- The `relief` feature sets `colormap="off"`, `surface_smooth=0.0`; the older Photo mode returns `heightmap` + `stl`, Clay and Photo mode also `relief3d` and `shaded`.
 - Add a relief param: field in `ReliefParams` → use in `_generate_relief` / `tiled_relief_heightmap` → `ParamSpec` in `features/relief.py` (its `run` copies only `ReliefParams` fields) → keep `app_gradio.py`/`service.py` in sync or accept they're legacy.
 - Legacy fields ignored: `tiling, refine, depth_smooth, depth_compress, normals, facial_detail`. Only `tile_detail` tiles.
 
 ## 6. Models
 
 - **Local (`models.py`)**: lazy `lru_cache` loaders, `DEVICE = cuda|cpu`, outputs numpy in [0,1] at input size (depth: larger = nearer). Template in FEATURE_PLAYBOOK §5.
-- **Relief engine**: `data/models/relief_net/` (not in git), checked by `model_manager.relief_net_present()`; missing files → Clay mode falls back to DA-V2-L with a note.
+- **Relief engine**: `data/models/relief_net/` (not in git), checked by `model_manager.relief_net_present()`; missing files → Clay mode falls back to DA-V2-L with a note. Photo mode also needs `data/models/depthue/`, fetched on first use (`fetch_depthue`).
 - **Core gate (`model_manager.py`)**: `CORE_REPOS` = BiRefNet + DA-V2. `status()` reports only these. Other HF models download silently on first use.
 - **ComfyUI weights**: `comfy_manager` `*_MODELS` dicts → `COMFY_DIR/models/<subdir>/`. See FEATURE_PLAYBOOK §3.2.
 - **TTS (`models_tts.py`)**: Qwen3-TTS 1.7B (design/preset/clone) + MMS (hin/urd/eng). Hindi/Urdu route to MMS first. To add an MMS language: `_MMS_REPO`, `_MMS_NAME`, `text_to_speech._MMS_LANGUAGES`, and replace the `"hi" if Hindi else "ur"` ternary.
@@ -148,5 +148,5 @@ Ports: API 8000 · Gradio 7860 · ComfyUI 8188 · llama-server 8899 · Vite 5173
 - `RELIEF_BACKEND=lite python test_geom.py`: geometry round-trip, uint16 + watertight STL.
 - `python test_pipeline.py`: `generate_relief(backend="lite")`, 16-bit PNG + watertight STL.
 - `python test_features.py`: the `relief` feature through the registry. It resolves `"auto"`, so it runs full models on the box.
-- `python test_outline.py`, `test_polish.py`, `test_relief_windows.py`, `test_relief_picture.py`, `RELIEF_BACKEND=lite python test_clay.py`: Clay mode.
+- `python test_outline.py`, `test_polish.py`, `test_relief_windows.py`, `test_relief_picture.py`, `test_relief_photo.py`, `RELIEF_BACKEND=lite python test_clay.py`: Clay and Photo mode.
 - Not testable on the Mac: torch models, ComfyUI, TTS, CUDA llama.cpp, VRAM, texture bake. Verify on the box.

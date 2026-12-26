@@ -23,6 +23,7 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 | `app_gradio.py` | Legacy Gradio UI. Writes to literal `out/`. |
 | `pipeline.py` | `generate_relief` orchestrator, `ReliefParams`, depth cache. |
 | `relief_picture.py` | Clay mode, the relief engine: open the picture, outline, heights, clean-up, hints. See [RELIEF_ENGINE.md](RELIEF_ENGINE.md). |
+| `relief_photo.py` | Photo mode of the relief engine: Depthue Relief 2 for the shape, AI cut-out, fine detail from our network. |
 | `relief_outline.py` | Outline of the subject in a clay picture as a smooth curve; enlarging a relief (CPU). |
 | `relief_net.py` | Our picture → height network (GPU). torch at the top: import it inside functions only. |
 | `relief_polish.py` | Clean-up of the network's heights: flat fields, ripples, detail, grooves, low relief (CPU). |
@@ -58,7 +59,7 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 4. **`_execute`** in `run_in_threadpool`. If `needs_comfy`: `_free_relief_vram()`, `set_resident("image")`, `comfy_manager.ensure_running()` (never raises, may block 60 s). Else `set_resident("relief")` and nothing is freed. Then `feat.run(inputs, coerced, out_dir)` → `{artifact: path}`.
 5. **Failure:** `{job, error}`, HTTP 500. **Success:** `job.json` written (§5); artifacts become `/api/jobs/<job>/<file>`.
 6. **Progress:** UI polls `GET /api/progress` (400 ms while running). `engine` is `comfy` (ComfyUI progress) or `local` (`relief_progress.get`), plus `preview`.
-7. **Relief inside `feat.run`:** `features/relief.py` → `pipeline.generate_relief(backend="auto")` → `_generate_relief`: `mode="clay"` → `_clay_inputs` (outline + our network, or the older depth pass; cached) → `_clay_finish` ([RELIEF_ENGINE.md](RELIEF_ENGINE.md)); else `_photo_height`: depth (cached in `_RAW_CACHE`) → optional normals → `remove_background` → `rc.tiled_relief_heightmap` → `relief_heightmap.png` (16-bit) → optional `relief_heat.png` → `relief.stl` (`heightmap_to_surface` or `heightmap_to_solid`) → `preview.glb`, `heat3d.glb`. Photo mode returns `heightmap` + `stl`; Clay mode returns `relief3d`, `shaded`, `heightmap`, `stl`.
+7. **Relief inside `feat.run`:** `features/relief.py` → `pipeline.generate_relief(backend="auto")` → `_generate_relief`: `mode="clay"` or `"photo_relief"` → `_clay_inputs` (outline + our network, `relief_photo.read`, or the older depth pass; cached) → `_clay_finish` ([RELIEF_ENGINE.md](RELIEF_ENGINE.md)); else `_photo_height`: depth (cached in `_RAW_CACHE`) → optional normals → `remove_background` → `rc.tiled_relief_heightmap` → `relief_heightmap.png` (16-bit) → optional `relief_heat.png` → `relief.stl` (`heightmap_to_surface` or `heightmap_to_solid`) → `preview.glb`, `heat3d.glb`. Photo mode returns `heightmap` + `stl`; Clay mode returns `relief3d`, `shaded`, `heightmap`, `stl`.
 8. **AI relief:** `relief_ai` runs `depth_worker.py` via `subprocess.Popen(sys.executable, …)`, reads `TILE`/`DONE` from stdout, then runs a Qwen edit in ComfyUI.
 
 ## 4. Subsystems
@@ -77,7 +78,7 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 - **Symbols:** `base.Feature` (attrs `id, name, description, inputs, input_labels, params, needs_comfy, engine, est_runtime, vram, output_kinds, icon, guide`), `base.ParamSpec` (`name, type, default, label, min, max, step, choices, control, group, help, suffix, placeholder, depends_on`), `Feature.run`, `schema()`, `coerce()`, `features.REGISTRY`, `register()`.
 - **Contracts:** `run(inputs, params, out_dir) -> {artifact: path}`; thumbnail uses `heightmap` or `image`. `coerce`: numbers clamped to min/max; select falls back to default; `lora` passes through. `schema()` derives `needs_image`, `needs_image2`, `needs_mesh`, `needs_audio` from `inputs`.
 - **Gotchas:**
-  - `group` and `depends_on` are UI-only (`ParamSpec` has no `hidden` field). A param whose `depends_on` parent is hidden is hidden too (nested).
+  - `group` and `depends_on` are UI-only (`ParamSpec` has no `hidden` field). A param whose `depends_on` parent is hidden is hidden too (nested). An optional `"or"` holds a second condition that shows it as well.
   - Unknown `control` renders only label + help (no input). `control="lora"` is bound to a param named `loras`.
   - `coerce` returns numbers as float (cast with `int()`); unknown keys dropped.
   - `mesh_relief` reads `inputs.get("image")`; works because the server aliases the first upload to `image`.
@@ -185,7 +186,7 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 | POST | `/api/features/{fid}/run` | `run_feature`; multipart `file`, `file2`, `params`; 500 → `{job, error}` |
 | GET | `/api/progress` | `progress`; `engine` comfy/local, `preview`, `job` (the running job for every browser, or null) |
 | GET | `/api/clay-prompts` | Prompts for making Clay-mode inputs with ChatGPT / Nano Banana: `clay_prompts.BUILTIN` (ours: ornament, figure, repair, v2) + local-only `data/clay_prompts.json` (list of `{id,name,note,text}`; holds reference prompts of others, never commit it: the repo is public). |
-| POST | `/api/relief/retune` | Form `job, params, final`. Clay-mode live re-tune of a relief job (id `[0-9a-f]{6,32}`, needs `job.json` feature relief + an `input_*` image). 409 while another job runs or a retune is in flight. final=0 → `{artifacts:{shaded, relief3d}}`; final=1 → updated record (also written to `job.json`, `meta.params` merged). URLs carry `?v=` for cache busting. |
+| POST | `/api/relief/retune` | Form `job, params, final`. Live re-tune of a relief job in mode `clay` or `photo_relief` (id `[0-9a-f]{6,32}`, needs `job.json` feature relief + an `input_*` image). 409 while another job runs or a retune is in flight. final=0 → `{artifacts:{shaded, relief3d}}`; final=1 → updated record (also written to `job.json`, `meta.params` merged). URLs carry `?v=` for cache busting. |
 | POST | `/api/cancel` | `cancel_run`; `relief_progress.cancel()` (runs registered hooks, e.g. Vectorize kills its worker) |
 | GET | `/api/system` | `system` |
 | GET | `/api/jobs?limit=24` | `list_jobs` |
@@ -214,7 +215,7 @@ Backend: **geo** CPU/numpy · **local** in-process torch/CPU models · **comfy**
 
 | id | File | Backend | Models needed |
 |---|---|---|---|
-| `relief` | `features/relief.py` | local (`auto`) → geo | Clay mode: our network + Depth-Anything-V2-Small in `data/models/relief_net`; Photo mode: BiRefNet, Depth-Anything-V2 (lite needs none) |
+| `relief` | `features/relief.py` | local (`auto`) → geo | Clay mode: our network + Depth-Anything-V2-Small in `data/models/relief_net`; Photo mode: Depthue Relief 2 in `data/models/depthue` + BiRefNet + our network; Photo (older): BiRefNet, Depth-Anything-V2 (lite needs none) |
 | `relief_ai` | `features/relief_ai.py` | proc (`depth_worker`) + comfy (Qwen edit) | Depth-Anything; Qwen-Image-Edit 2511 set |
 | `portrait` | `features/portrait_relief.py` | comfy (IC-Light, upscale) + local `generate_relief` | IC-Light, 4x-UltraSharp, Sapiens normal 1B (HF, on first use) |
 | `mesh_relief` | `features/mesh_relief.py` | geo (trimesh) | none |
@@ -283,7 +284,7 @@ Backend: **geo** CPU/numpy · **local** in-process torch/CPU models · **comfy**
 - `test_geom.py`: hemisphere normals → integrate → helpers → `to_heightmap_16bit` → `heightmap_to_solid`. Asserts uint16 and watertight. Writes `test_relief.png`, `test_relief.stl` into cwd (git-ignored).
 - `test_pipeline.py`: `generate_relief` with `backend="lite"`. Asserts 16-bit PNG and watertight STL. Writes `sample_input.png`, `out/`.
 - `test_features.py`: `REGISTRY["relief"]`, `schema()`, `coerce()` clamp (999 → 20.0), `run()` in Photo mode. Clay mode over HTTP is in `test_relief_picture.py`.
-- `test_outline.py`, `test_polish.py`, `test_relief_windows.py`, `test_relief_picture.py`, `test_clay.py`: Clay mode ([RELIEF_ENGINE.md](RELIEF_ENGINE.md)).
+- `test_outline.py`, `test_polish.py`, `test_relief_windows.py`, `test_relief_picture.py`, `test_relief_photo.py`, `test_clay.py`: Clay and Photo mode ([RELIEF_ENGINE.md](RELIEF_ENGINE.md)).
 - Run each as a plain script from repo root: `python test_geom.py`, `python test_pipeline.py`, `python test_features.py`. Not pytest tests (no pytest config or dependency). `test_pipeline` forces lite; `test_features` resolves `"auto"` (full models on the box).
 - Not covered: web UI, ComfyUI, GPU models, LLM, TTS. Verify manually on the box.
 

@@ -62,6 +62,9 @@ class LiteBackend:
         broad = cv2.GaussianBlur(grey * sil, (0, 0), 8) / np.maximum(cv2.GaussianBlur(sil, (0, 0), 8), 1e-3)
         return ((0.6 * broad + 0.4 * grey) * sil).astype(np.float32)
 
+    def photo_relief(self, rgb):
+        return cv2.GaussianBlur(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255, (0, 0), 4)
+
 
 # ---------------- FULL (GPU, real models) ----------------
 class FullBackend:
@@ -125,6 +128,10 @@ class FullBackend:
         """Heights of a grey relief picture by our own network, at the size it worked at."""
         import relief_net
         return relief_net.predict(grey, sil, hint)
+
+    def photo_relief(self, rgb):
+        """Heights of an ordinary photo by Depthue Relief 2, any scale."""
+        return self._m.photo_relief(rgb)
 
     def estimate_parts(self, image):
         try:

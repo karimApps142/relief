@@ -184,7 +184,7 @@ class MyComfyFeature(Feature):
 - `control` values the UI renders: `slider, stepper, seg, select, switch, textarea, lora`. **Any other value renders a label with no input.**
 - `stepper` always gets a "Randomize" button: use it for seeds only.
 - `group`: `basic` or `advanced` only. Anything else is never rendered.
-- `depends_on={"param": "mode", "value": "clone"}`: shown only when that param strictly equals that value (or one of them: `"value": ["a", "b"]`) and that param is itself visible.
+- `depends_on={"param": "mode", "value": "clone"}`: shown only when that param strictly equals that value (or one of them: `"value": ["a", "b"]`) and that param is itself visible. Add `"or": {"param": …, "value": …}` for a second condition that shows it too.
 - `suffix` shows only on slider/stepper value badges; `placeholder` only on textarea.
 - `coerce()` output: numbers are **floats** (cast with `int()`), clamped to min/max; bool strings parsed; a select value outside `choices` → default; unknown keys dropped; other types pass through.
 - `coerce` runs outside the server's try block: a bad value gives a plain-text 500. Validate in `run()` and raise `ValueError("…")` for user mistakes.

@@ -229,7 +229,7 @@ export function useStudio() {
   const tune = useRef({ job: '', live: '', final: '', busy: false, pendLive: false, pendFinal: false,
     tLive: 0 as any, tFinal: 0 as any })
   const CLAY_LIVE = ['clay_mix', 'clay_detail', 'clay_profile', 'clay_smooth', 'clay_pit', 'clay_curve',
-    'flat_areas', 'groove', 'clay_base', 'low_relief',
+    'flat_areas', 'groove', 'clay_base', 'low_relief', 'photo_detail',
     'ft_brightness', 'ft_contrast', 'ft_intensity', 'ft_highlights', 'ft_shadows', 'ft_midtones', 'carve_side']
   const CLAY_FINAL = [...CLAY_LIVE, 'relief_depth_mm', 'pixel_mm', 'out_size', 'stl_full', 'make_solid']
   const keyOf = (v: Record<string, any>, keys: string[]) => JSON.stringify(keys.map((k) => v?.[k]))
@@ -270,7 +270,7 @@ export function useStudio() {
     const v = values['relief']
     const rec = record
     const ok = activeId === 'relief' && runState === 'result' && !!rec && rec.feature === 'relief'
-      && rec.meta?.params?.mode === 'clay'
+      && ['clay', 'photo_relief'].includes(rec.meta?.params?.mode)
     if (!ok || !rec) { t.job = ''; setFilesOld(false); return }
     if (t.job !== rec.job) {               // a new result: its own settings are the baseline
       const base = { ...v, ...rec.meta.params }

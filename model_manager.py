@@ -27,6 +27,12 @@ CORE_REPOS = {k: HF_REPOS[k] for k in ("birefnet", "depth_anything")}
 # not in git, so it does not gate anything: without it Clay mode falls back to Depth-Anything-V2.
 RELIEF_NET = Path(__file__).resolve().parent / "data" / "models" / "relief_net"
 
+# Photo mode of the relief engine (relief_photo.py): Depthue Relief 2, about 100 MB, Apache-2.0. Fetched on first use
+# into data/, at a fixed version. LICENSE and NOTICE must stay beside the weights.
+DEPTHUE = Path(__file__).resolve().parent / "data" / "models" / "depthue"
+DEPTHUE_REPO, DEPTHUE_VERSION = "depthue/depthue-relief-2", "7033bab9c4e1b611dd98299cc33d510753b45cdd"
+DEPTHUE_FILES = ["config.json", "preprocessor_config.json", "model.safetensors", "LICENSE", "NOTICE"]
+
 _lock = threading.Lock()
 _task = {"running": False, "log": [], "error": None, "done": False}
 
@@ -42,6 +48,13 @@ def _repo_present(repo) -> bool:
 
 def relief_net_present() -> bool:
     return (RELIEF_NET / "relief_net.pt").is_file() and (RELIEF_NET / "da2s" / "config.json").is_file()
+
+
+def fetch_depthue() -> Path:
+    """Folder of the photo model; downloads what is missing."""
+    if not all((DEPTHUE / name).is_file() for name in DEPTHUE_FILES):
+        snapshot_download(DEPTHUE_REPO, revision=DEPTHUE_VERSION, local_dir=DEPTHUE, allow_patterns=DEPTHUE_FILES)
+    return DEPTHUE
 
 
 def models_present() -> bool:
