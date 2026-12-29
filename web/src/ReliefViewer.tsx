@@ -6,11 +6,11 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { Icon } from './icons'
 import { Poster } from './ui'
 
-// Large studio-lit 3D view of a relief plate. `url` is either the packed height PNG
-// written by Clay mode (`relief3d.png`: R = high byte, G = low byte of the 16-bit height)
-// or, for older results, a preview GLB. The mesh is a light grid (GEO_MAX px), but its shading
-// and colours come from textures made at the full size of that PNG, so fine carving looks as
-// crisp as the heightmap itself. Everything is rebuilt when `url` or `depthRatio` changes;
+// Large studio-lit 3D view of a relief plate. `url` is either the packed height picture
+// written by Clay mode (`relief3d.webp`, before that `.png`: R = high byte, G = low byte of the 16-bit height)
+// or, for older results, a preview GLB. The mesh follows that picture closely (up to MESH_MAX
+// points), and its shading, shadows and colours come from textures of the same size, so fine
+// carving looks as crisp as the heightmap itself. Everything is rebuilt when `url` or `depthRatio` changes;
 // the camera stays where the user left it, so live slider updates don't jump.
 
 export type ViewStyle = 'color' | 'gold'
@@ -39,17 +39,19 @@ async function loadHeights(url: string): Promise<Heights> {
 }
 
 type Heights = { w: number; h: number; z: Float32Array }
-const GEO_MAX = 720          // longest side of the mesh grid
+const MESH_MAX = 1.6e6         // most points in the mesh; a much coarser one gives saw-tooth edges
 
-// Average whole blocks down to at most `max` px (the mesh does not need every pixel).
-function shrink({ w, h, z }: Heights, max: number): Heights {
-  const f = Math.ceil(Math.max(w, h) / max)
-  if (f <= 1) return { w, h, z }
-  const W = Math.max(2, Math.floor(w / f)), H = Math.max(2, Math.floor(h / f)), out = new Float32Array(W * H)
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let s = 0
-    for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) s += z[(y * f + j) * w + x * f + i]
-    out[y * W + x] = s / (f * f)
+// Fewer points for the mesh when there are more than MESH_MAX (blended between neighbours).
+function thin(d: Heights): Heights {
+  const { w, h, z } = d, f = Math.sqrt((w * h) / MESH_MAX)
+  if (f <= 1) return d
+  const W = Math.round(w / f), H = Math.round(h / f), out = new Float32Array(W * H)
+  for (let y = 0; y < H; y++) {
+    const v = (y * (h - 1)) / (H - 1), y0 = Math.min(h - 2, v | 0), b = v - y0, m = y0 * w
+    for (let x = 0; x < W; x++) {
+      const u = (x * (w - 1)) / (W - 1), x0 = Math.min(w - 2, u | 0), a = u - x0, i = m + x0
+      out[y * W + x] = (z[i] * (1 - a) + z[i + 1] * a) * (1 - b) + (z[i + w] * (1 - a) + z[i + w + 1] * a) * b
+    }
   }
   return { w: W, h: H, z: out }
 }
@@ -65,32 +67,49 @@ function surfaceGeometry({ w, h, z }: Heights, plateH: number, depth: number): T
     pos[i * 3 + 2] = z[i] * depth
     uv[i * 2] = u; uv[i * 2 + 1] = v
   }
-  const idx = new Uint32Array((w - 1) * (h - 1) * 6)
-  let n = 0
-  for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
-    const a = y * w + x, b = a + 1, c = a + w, d = c + 1
-    idx[n++] = a; idx[n++] = c; idx[n++] = b
-    idx[n++] = b; idx[n++] = c; idx[n++] = d
+  const faces = (step: number) => {                        // every point, or every `step`-th one
+    const cols: number[] = [], rows: number[] = []
+    for (let x = 0; x < w - 1; x += step) cols.push(x)
+    for (let y = 0; y < h - 1; y += step) rows.push(y)
+    cols.push(w - 1); rows.push(h - 1)
+    const idx = new Uint32Array((cols.length - 1) * (rows.length - 1) * 6)
+    let n = 0
+    for (let j = 1; j < rows.length; j++) for (let i = 1; i < cols.length; i++) {
+      const a = rows[j - 1] * w + cols[i - 1], b = rows[j - 1] * w + cols[i], c = rows[j] * w + cols[i - 1], d = rows[j] * w + cols[i]
+      idx[n++] = a; idx[n++] = c; idx[n++] = b
+      idx[n++] = b; idx[n++] = c; idx[n++] = d
+    }
+    return new THREE.BufferAttribute(idx, 1)
   }
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-  g.setIndex(new THREE.BufferAttribute(idx, 1))
-  g.computeVertexNormals()
+  const flat = new Int8Array(w * h * 4)                    // plain "facing you" normals; the real ones come from the
+  for (let i = 2; i < flat.length; i += 4) flat[i] = 127    // normal texture, but the gold material fails without any
+  g.setAttribute('normal', new THREE.BufferAttribute(flat, 4, true))
+  g.setIndex(faces(1))
+  if (w * h > 5e5) {                                       // the lighter one, for turning on a slow graphics chip
+    const c = new THREE.BufferGeometry()
+    for (const k of ['position', 'uv', 'normal']) c.setAttribute(k, g.getAttribute(k))
+    c.setIndex(faces(2))
+    g.userData.coarse = c
+  }
   return g
 }
+
+const free = (g: THREE.BufferGeometry) => { g.userData.coarse?.dispose(); g.dispose() }
 
 function texture(data: Uint8Array | Uint16Array, w: number, h: number, type: THREE.TextureDataType, space: string): THREE.DataTexture {
   const t = new THREE.DataTexture(data as any, w, h, THREE.RGBAFormat, type)
   t.colorSpace = space as any
   t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter
-  t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true
+  t.generateMipmaps = true; t.anisotropy = 16; t.needsUpdate = true
   return t
 }
 
 // Normals (object space, half float so big smooth domes show no steps) and height colours,
 // one texel per height pixel.
-function surfaceTextures(d: Heights, depth: number): { normal: THREE.DataTexture; color: THREE.DataTexture } {
+function surfaceTextures(d: Heights, depth: number): { normal: THREE.DataTexture; color: THREE.DataTexture; grey: THREE.DataTexture; shine: THREE.DataTexture } {
   const { w, h, z } = d, k = depth * (w - 1) / 2, H16 = THREE.DataUtils.toHalfFloat
   const n = new Uint16Array(w * h * 4), nz = new Float32Array(w * h), one = H16(1)
   for (let y = 0; y < h; y++) {
@@ -103,7 +122,59 @@ function surfaceTextures(d: Heights, depth: number): { normal: THREE.DataTexture
       n[i * 4] = H16(0.5 - 0.5 * gx * q); n[i * 4 + 1] = H16(0.5 + 0.5 * gy * q); n[i * 4 + 2] = H16(0.5 + 0.5 * q); n[i * 4 + 3] = one
     }
   }
-  return { normal: texture(n, w, h, THREE.HalfFloatType, THREE.NoColorSpace), color: texture(heightColors(d, nz), w, h, THREE.UnsignedByteType, THREE.SRGBColorSpace) }
+  const light = lightMap(d, depth), g = new Uint8Array(w * h * 4), sh = new Uint8Array(w * h * 4)
+  for (let i = 0; i < light.length; i++) { const v = Math.min(255, light[i] * 200); g[i * 4] = g[i * 4 + 1] = g[i * 4 + 2] = v; g[i * 4 + 3] = 255; sh[i * 4] = 255 * smooth(0.72, 1, light[i]) }
+  return {
+    normal: texture(n, w, h, THREE.HalfFloatType, THREE.NoColorSpace),
+    color: texture(heightColors(d, nz, light), w, h, THREE.UnsignedByteType, THREE.SRGBColorSpace),
+    grey: texture(g, w, h, THREE.UnsignedByteType, THREE.NoColorSpace),       // the same light for the gold look
+    shine: texture(sh, w, h, THREE.UnsignedByteType, THREE.NoColorSpace),     // no glints in grooves and at the foot of walls
+  }
+}
+
+// One box blur (running sums, edges repeated); two of them are close to a round blur.
+function blur({ w, h, z }: Heights, r: number): Float32Array {
+  const t = new Float32Array(w * h), out = new Float32Array(w * h), k = 1 / (2 * r + 1)
+  for (let y = 0; y < h; y++) {
+    const m = y * w, e = m + w - 1
+    let s = z[m] * r
+    for (let x = 0; x < r; x++) s += z[Math.min(e, m + x)]
+    for (let i = m; i <= e; i++) { s += z[Math.min(e, i + r)]; t[i] = s * k; s -= z[Math.max(m, i - r)] }
+  }
+  const sum = new Float64Array(w)
+  for (let j = -r - 1; j < r; j++) { const m = Math.min(h - 1, Math.max(0, j)) * w; for (let x = 0; x < w; x++) sum[x] += t[m + x] }
+  for (let y = 0; y < h; y++) {
+    const m = y * w, a = Math.min(h - 1, y + r) * w, b = Math.max(0, y - r - 1) * w
+    for (let x = 0; x < w; x++) { sum[x] += t[a + x] - t[b + x]; out[m + x] = sum[x] * k }
+  }
+  return out
+}
+
+// How much light reaches each point (1 = normal). Worked out from the heights alone, so it shows
+// the real shape and nothing else: a shadow from the upper left like the key light, darker
+// grooves and inner corners, slightly brighter crests. Heights are taken in texels.
+function lightMap(d: Heights, depth: number): Float32Array {
+  const { w, h, z } = d, tall = depth * (w - 1), out = new Float32Array(w * h).fill(1)
+  // shadow: the height of the shadow's upper edge is carried on row by row, dropping as it goes
+  const DX = 0.86, DROP = 1.25, fade = Math.max(0.6, w / 500)
+  let up = new Float32Array(w), row = new Float32Array(w)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0, i = y * w; x < w; x++, i++) {
+      const q = z[i] * tall
+      const s = y && x ? up[x - 1] * DX + up[x] * (1 - DX) - DROP : 0
+      row[x] = Math.max(q, s)
+      if (s > q) out[i] = 1 - 0.5 * Math.min(1, (s - q) / fade)
+    }
+    [up, row] = [row, up]
+  }
+  for (const [part, dark, light] of [[1 / 700, 0.28, 0.26], [1 / 180, 0.3, 0.1], [1 / 45, 0.24, 0]]) {
+    const r = Math.max(1, Math.round(w * part)), b = blur({ w, h, z: blur(d, r) }, r), k = tall / (r * 1.6)
+    for (let i = 0; i < out.length; i++) {
+      const e = (z[i] - b[i]) * k
+      out[i] *= e < 0 ? 1 - dark * (-e / (0.35 - e)) : 1 + light * (e / (0.35 + e))
+    }
+  }
+  return out
 }
 
 // CNC-software look (ArtCAM / JDPaint style): colour by height, low = teal, middle =
@@ -119,7 +190,7 @@ const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math
 
 const toSRGB = Uint8Array.from({ length: 4096 }, (_, i) => { const x = i / 4095; return Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055)) })
 
-function heightColors({ w, h, z }: Heights, nz: Float32Array): Uint8Array {
+function heightColors({ w, h, z }: Heights, nz: Float32Array, light?: Float32Array): Uint8Array {
   const out = new Uint8Array(w * h * 4)
   // colour by RANK among the subject's heights (not raw height), so the colours spread
   // over the subject whatever its height curve: lower half green, top third copper
@@ -140,7 +211,7 @@ function heightColors({ w, h, z }: Heights, nz: Float32Array): Uint8Array {
     const e = Math.min(1, Math.max(0, z[i])) * BINS, b = Math.min(BINS - 1, e | 0) * 3, t = Math.min(1, e - b / 3)
     const g = 1 - smooth(0.0, 0.03, z[i])                                 // 1 on the flat background
     const f = g > 0 ? smooth(0.1, 1.3, x / (w - 1) * 0.8 + (1 - y / (h - 1 || 1)) * 0.7) : 0
-    const shade = 0.28 + 0.72 * smooth(0.18, 0.8, nz[i])                  // steep walls -> dark outline
+    const shade = (0.28 + 0.72 * smooth(0.18, 0.8, nz[i])) * (light ? light[i] : 1)     // steep walls -> dark outline
     for (let q = 0; q < 3; q++) {
       const v = ramp[b + q] * (1 - t) + ramp[b + 3 + q] * t
       out[i * 4 + q] = toSRGB[Math.min(4095, ((v * (1 - g) + (D[q] + (L[q] - D[q]) * f) * g) * shade * 4095) | 0)]
@@ -186,7 +257,7 @@ export default function ReliefViewer({ url, depthRatio, busy, poster, children }
   useEffect(() => {
     const el = host.current!
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
-    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
+    renderer.setPixelRatio(2)                            // on an ordinary screen this draws 4 points per pixel: cleaner edges
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 0.9
     renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -223,17 +294,17 @@ export default function ReliefViewer({ url, depthRatio, busy, poster, children }
     }
 
     const mats: Record<ViewStyle, THREE.MeshStandardMaterial | THREE.MeshPhongMaterial> = {
-      gold: new THREE.MeshStandardMaterial({ color: 0xc08a45, metalness: 0.55, roughness: 0.36, side: THREE.DoubleSide }),
-      color: new THREE.MeshPhongMaterial({ shininess: 60, specular: 0x6a6a6a, side: THREE.DoubleSide }),
+      gold: new THREE.MeshStandardMaterial({ color: 0xd0964b, metalness: 0.58, roughness: 0.34, side: THREE.DoubleSide }),
+      color: new THREE.MeshPhongMaterial({ shininess: 95, specular: 0x585858, side: THREE.DoubleSide }),
     }
     let dirty = true                                     // draw only when something changed
     const redraw = () => { dirty = true }
     const applyStyle = (s: ViewStyle) => {
       const color = s === 'color'
       renderer.toneMapping = color ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping
-      key.intensity = color ? 2.2 : 2.0
+      key.intensity = color ? 2.55 : 2.6
       rim.intensity = color ? 0.35 : 0.6
-      hemi.intensity = color ? 0.9 : 0.25
+      hemi.intensity = color ? 1.05 : 0.3
       hemi.groundColor.set(color ? 0x3a4a4a : 0x1a1410)
       scene.environmentIntensity = color ? 0 : 0.6
       const m = api.current?.mesh
@@ -256,16 +327,26 @@ export default function ReliefViewer({ url, depthRatio, busy, poster, children }
     }
     const ro = new ResizeObserver(size)
     ro.observe(el); size()
-    let raf = 0
-    const loop = () => {
-      if (controls.update() || dirty) { dirty = false; renderer.render(scene, camera) }
+    // While the view moves, a slow graphics chip gets the lighter mesh; the full one is back when it stops.
+    let raf = 0, last = 0, pace = 16, slow = false, moving = false
+    const loop = (now = 0) => {
+      const move = controls.update()
+      if (move && moving && !slow) { pace += (Math.min(100, now - last) - pace) * 0.15; slow = pace > 24 }
+      last = now
+      if (move || moving || dirty) {
+        dirty = false; moving = move
+        const m = api.current?.mesh as THREE.Mesh | null, light = slow && move && m?.geometry?.userData.coarse, full = m?.geometry
+        if (light) m!.geometry = light
+        renderer.render(scene, camera)
+        if (light) m!.geometry = full!
+      }
       raf = requestAnimationFrame(loop)
     }
     loop()
     return () => {
       cancelAnimationFrame(raf); ro.disconnect(); controls.dispose()
       const m = api.current?.mesh as THREE.Mesh | null
-      m?.geometry?.dispose(); Object.values(mats).forEach((x) => { x.normalMap?.dispose(); x.map?.dispose(); x.dispose() }); env.dispose(); pmrem.dispose(); renderer.dispose()
+      if (m?.geometry) free(m.geometry); Object.values(mats).forEach((x) => { x.normalMap?.dispose(); x.map?.dispose(); if ('specularMap' in x) x.specularMap?.dispose(); x.dispose() }); env.dispose(); pmrem.dispose(); renderer.dispose()
       el.removeChild(renderer.domElement)
       api.current = null
     }
@@ -280,7 +361,7 @@ export default function ReliefViewer({ url, depthRatio, busy, poster, children }
       const first = !a.mesh
       if (a.mesh) {
         a.scene.remove(a.mesh)
-        a.mesh.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose() })
+        a.mesh.traverse((o) => { if ((o as THREE.Mesh).isMesh) free((o as THREE.Mesh).geometry) })
       }
       a.mesh = obj; a.scene.add(obj); a.plateH = plateH
       obj.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = a.mats[styleRef.current] })
@@ -292,7 +373,7 @@ export default function ReliefViewer({ url, depthRatio, busy, poster, children }
     if (isGlb) {
       new GLTFLoader().load(url, (gltf) => {
         if (!alive) return
-        for (const m of [a.mats.gold, a.mats.color]) { m.normalMap = null; m.map = null; m.needsUpdate = true }   // a GLB has its own normals
+        for (const m of [a.mats.gold, a.mats.color]) { m.normalMap = null; m.map = null; if ('specularMap' in m) m.specularMap = null; m.needsUpdate = true }   // a GLB has its own normals
         a.mats.color.vertexColors = true
         const root = gltf.scene
         const box = new THREE.Box3().setFromObject(root)
@@ -307,12 +388,12 @@ export default function ReliefViewer({ url, depthRatio, busy, poster, children }
     }
     const build = (d: Heights) => {
       if (!alive) return
-      const plateH = (d.h - 1) / (d.w - 1), { normal, color } = surfaceTextures(d, depthRatio)
-      const old = [a.mats.gold.normalMap, a.mats.color.map]
+      const plateH = (d.h - 1) / (d.w - 1), { normal, color, grey, shine } = surfaceTextures(d, depthRatio)
+      const old = [a.mats.gold.normalMap, a.mats.gold.map, a.mats.color.map, (a.mats.color as THREE.MeshPhongMaterial).specularMap]
       for (const m of [a.mats.gold, a.mats.color]) { m.normalMap = normal; m.normalMapType = THREE.ObjectSpaceNormalMap; m.needsUpdate = true }
-      a.mats.color.map = color; a.mats.color.vertexColors = false
+      a.mats.color.map = color; a.mats.gold.map = grey; (a.mats.color as THREE.MeshPhongMaterial).specularMap = shine; a.mats.color.vertexColors = false
       old.forEach((t) => t?.dispose())
-      swap(new THREE.Mesh(surfaceGeometry(shrink(d, GEO_MAX), plateH, depthRatio), a.mats[styleRef.current]), plateH)
+      swap(new THREE.Mesh(surfaceGeometry(thin(d), plateH, depthRatio), a.mats[styleRef.current]), plateH)
     }
     if (data.current && data.current.url === url) build(data.current)
     else {

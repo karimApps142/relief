@@ -257,8 +257,8 @@ def _export_relief(height, mask, out, params, px_mm=None):
     # lightweight downsampled GLB for the in-browser 3D viewer (skipped on the lean path)
     if getattr(params, "make_preview", True):
         relief_progress.phase(3)
-        if shaded_path is not None:              # clay: the UI builds the mesh from a packed height PNG
-            arts["relief3d"] = rc.heightmap_to_packed_png(height16, out / "relief3d.png", RELIEF3D_FINAL)
+        if shaded_path is not None:              # clay: the UI builds the mesh from a packed height picture
+            arts["relief3d"] = rc.heightmap_to_packed(height16, out / "relief3d.webp", RELIEF3D_FINAL)
         else:
             preview_path = out / "preview.glb"
             rc.heightmap_to_preview(height16, params.relief_depth_mm,
@@ -476,7 +476,7 @@ def _clay_at_size(rgb, depth, mask, size, live):
 
 
 LIVE_MAX = 800   # live retune preview size (long side, px)
-RELIEF3D_LIVE, RELIEF3D_FINAL = 512, 1536   # longest side of the 3D-view height texture (shading detail; the mesh is lighter)
+RELIEF3D_LIVE, RELIEF3D_FINAL = 640, 2048   # longest side of the 3D view's height picture
 
 
 def clay_retune(image_path, out_dir, params, backend="auto", final=False):
@@ -498,6 +498,6 @@ def clay_retune(image_path, out_dir, params, backend="auto", final=False):
     cv2.imwrite(str(shaded), cv2.cvtColor(relief_clay.shade(height), cv2.COLOR_RGB2BGR))
     arts = {"shaded": str(shaded)}
     if getattr(params, "make_preview", True):    # coarse height texture for the 3D view
-        arts["relief3d"] = rc.heightmap_to_packed_png(
-            rc.to_heightmap_16bit(height, normalize=False), out / "relief3d.png", RELIEF3D_LIVE)
+        arts["relief3d"] = rc.heightmap_to_packed(
+            rc.to_heightmap_16bit(height, normalize=False), out / "relief3d.webp", RELIEF3D_LIVE)
     return arts

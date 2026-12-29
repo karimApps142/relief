@@ -646,11 +646,12 @@ def heightmap_to_surface(height16, z_scale_mm=8.0, pixel_mm=0.1):
     return trimesh.Trimesh(vertices=V, faces=F, process=False)
 
 
-def heightmap_to_packed_png(height16, path, max_px=640):
-    """Small lossless height texture for the browser 3D viewer: the 16-bit height is
-    split over two 8-bit channels (R = high byte, G = low byte, B = 0), because browsers
-    decode PNGs to 8 bits per channel. The viewer rebuilds the 16-bit value and makes
-    the mesh itself, so this replaces a multi-MB GLB with a few hundred KB."""
+def heightmap_to_packed(height16, path, max_px=640):
+    """Small height picture for the browser 3D viewer, a lossless WebP: the height is split over
+    two 8-bit channels (R = high byte, G = low byte, B = 0), because browsers decode pictures to
+    8 bits per channel. The viewer puts the value together again and makes the mesh itself.
+    Heights are rounded to 14 bits (0.0005 mm at 8 mm depth; the files keep all 16), which makes
+    it about 40% smaller than a PNG."""
     h = np.asarray(height16)
     rows, cols = h.shape
     scale = min(1.0, float(max_px) / max(rows, cols))
@@ -658,11 +659,11 @@ def heightmap_to_packed_png(height16, path, max_px=640):
         h = cv2.resize(h.astype(np.float32),
                        (max(2, int(round(cols * scale))), max(2, int(round(rows * scale)))),
                        interpolation=cv2.INTER_AREA)
-    h = np.clip(np.round(h), 0, 65535).astype(np.uint16)
+    h = (np.clip(np.round(h), 0, 65531).astype(np.uint16) + 2) & 0xFFFC
     rgb = np.zeros(h.shape + (3,), np.uint8)
     rgb[..., 0] = h >> 8
     rgb[..., 1] = h & 255
-    Image.fromarray(rgb, "RGB").save(str(path), optimize=False, compress_level=6)
+    Image.fromarray(rgb, "RGB").save(str(path), "WEBP", lossless=True, quality=10, method=1, exact=True)
     return str(path)
 
 
