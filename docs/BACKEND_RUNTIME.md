@@ -1,6 +1,6 @@
 # Backend runtime guide
 
-What happens at runtime around a feature: the job flow, GPU memory, progress, lite vs full, models, env. Verified against the code on 2026-12-09.
+What happens at runtime around a feature: the job flow, GPU memory, progress, lite vs full, models, env. Verified against the code on 2026-12-29.
 
 ## 1. Job flow: `server.run_feature` (`POST /api/features/{fid}/run`)
 
@@ -29,7 +29,7 @@ What happens at runtime around a feature: the job flow, GPU memory, progress, li
 **Log lines:** `[job] start|done|failed|cancelled …` around each run; see the log file in §8.
 
 ### `_model_label` (only server edit a feature needs)
-Branches by `feat.id`: `text2speech` (stale Chatterbox/Parler names), `upscale` (model_name), `clarity` (checkpoint), Qwen-Edit family; **comfy fallback "Krea-2-Turbo <quant>"** (wrong for relight, portrait, image3d); local fallback `_DEPTH_LABEL[depth_model]` (empty for cutout, face_restore, mesh_relief). `engine` picks the label; `needs_comfy` picks the VRAM path: keep them consistent.
+Add the tool to `server._MODELS`. Only a tool whose model depends on a setting needs a branch in `_model_label` (`relief`, `upscale`, `text2speech`). No entry = no model shown (right for `mesh_relief`). `needs_comfy` picks the VRAM path.
 
 ### Warning the user about a result
 Set `params["_notice"] = "…"` in `run()`; `_build_meta` pops it into `meta.notice` and the UI shows it as a warning banner on the result (e.g. Vectorize stopped early but kept what it drew).
@@ -52,7 +52,7 @@ Facts:
 - Nothing stops the chat LLM (~7–8.4 GB) before a feature runs.
 - `models_tts.unload_tts()` has no callers: a TTS model stays resident.
 - Local features never free ComfyUI (a prior Qwen run can hold ~10 GB).
-- After the first in-process CUDA op the server keeps a ~0.5–1 GB CUDA context for life. `relief_ai` avoids this by running depth in `depth_worker.py` (subprocess, stdout `TILE` per pass then `DONE`, exit 2 = weights missing).
+- After the first in-process CUDA op the server keeps a ~0.5–1 GB CUDA context for life. A subprocess avoids it (`svg_worker.py`).
 - ComfyUI starts with `--lowvram` (`COMFYUI_VRAM`).
 - `system_info.set_resident` is telemetry only and is never reset after a job.
 
@@ -62,23 +62,21 @@ Facts:
 3. Local GPU feature: start `run()` with `ComfyUIClient().free()` (it swallows errors when ComfyUI is down).
 4. Comfy feature: the server already ran `unload_all`. Call `client.free()` before a heavy graph if an earlier graph may hold different weights.
 5. Model needs different torch/transformers pins: give it its own venv inside the repo (git-ignored) and a subprocess worker with a stdout protocol; redirect every cache into that folder with process-local env vars. Template: `svg/setup_env.bat`, `svg/_env.bat`, `svg_worker.py`, `features/image_to_svg.py`. Never install conflicting pins into `.venv` (ComfyUI shares it).
-6. Local stage then ComfyUI stage: put the torch stage in a subprocess (`depth_worker.py`), or `unload_all()` + `client.free()` between stages.
+6. Local stage then ComfyUI stage: put the torch stage in a subprocess, or `unload_all()` + `client.free()` between stages.
 7. Don't assume the LLM is down. For peaks over ~4 GB consider checking `llm_manager.is_running()` and failing with a clear message.
 
 ## 3. Lite vs full (`backends.py`)
 
-- `get_backend(name)`: `name or RELIEF_BACKEND or "lite"`; `"auto"` → `full` if `model_manager.models_present()` (BiRefNet + DA-V2 in the HF cache, no torch import), checked per call.
+- `get_backend(name)`: `name or RELIEF_BACKEND or "lite"`; `"auto"` → `full` if `model_manager.models_present()` (BiRefNet in the HF cache, no torch import), checked per call.
 - **All `/api` features pass `"auto"`**, so `RELIEF_BACKEND` only matters when `backend` is None.
 
 | `LiteBackend` method | Behaviour |
 |---|---|
 | `remove_background` | all-ones mask (no cutout) |
-| `estimate_normals` | Sobel of bilateral-filtered luminance |
-| `estimate_depth` | Gaussian-blurred luminance (σ=8), calls `on_tile()` once |
-| `estimate_parts` | `None` |
+| `photo_relief` | rough shape from blurred brightness |
 | `has_relief_net` / `relief_height` | `True` / a crude height from brightness (stand-in for our network) |
 
-On the Mac: `relief`, `depthmap`, `mesh_relief`, `cutout` (no-op mask) run. `face_restore`, TTS, `relief_ai`, all comfy features fail with a message. A new backend method needs a cheap CPU stub in `LiteBackend` with the same signature (accept `**_`).
+On the Mac: `relief`, `mesh_relief`, `cutout` (no-op mask) run. `face_restore`, TTS, `image2svg`, all comfy features fail with a message. A new backend method needs a cheap CPU stub in `LiteBackend` with the same signature (accept `**_`).
 
 ## 4. Progress (`relief_progress.py`)
 
@@ -94,23 +92,20 @@ get(); preview_url()
 ```
 - `start()` with `tiles_total=0` shows 80% immediately. `_state["feature"]` is always `"relief"`.
 - `out_dir.name` is the job id: `set_preview(f"/api/jobs/{Path(out_dir).name}/{file}")`.
-- The preview card caption is `label` (falls back to relief_ai's text). For a live-updating preview, alternate two files and add `?v=<n>` to bust the cache (see `image_to_svg._LivePreview`).
-- `GET /api/progress`: ComfyUI progress if active (`engine: "comfy"`), else local (`engine: "local"`), else inactive; `preview` always attached. In a local→comfy handoff call `relief_progress.stop()` before `client.generate` (as `relief_ai` does).
+- The preview card caption is `label`. For a live-updating preview, alternate two files and add `?v=<n>` to bust the cache (see `image_to_svg._LivePreview`).
+- `GET /api/progress`: ComfyUI progress if active (`engine: "comfy"`), else local (`engine: "local"`), else inactive; `preview` always attached. In a local→comfy handoff call `relief_progress.stop()` before `client.generate`.
 - `pipeline.generate_relief` calls `start`/`stop` itself.
 
-## 5. Relief pipeline (`pipeline.py`, `relief_core.py`)
+## 5. Relief pipeline (`pipeline.py`)
 
-- `generate_relief(image_path, out_dir, params: ReliefParams, backend)` → depth (single-entry `_RAW_CACHE`) → optional normals (`normal_detail=True`, `normal_source`) → `remove_background` → `rc.tiled_relief_heightmap` → `relief_heightmap.png` (16-bit) → optional `relief_heat.png` → `relief.stl` → optional `preview.glb`, `heat3d.glb`.
-- Clay mode takes its own way: [RELIEF_ENGINE.md](RELIEF_ENGINE.md).
-- The `relief` feature sets `colormap="off"`, `surface_smooth=0.0`; the older Photo mode returns `heightmap` + `stl`, Clay and Photo mode also `relief3d` and `shaded`.
-- Add a relief param: field in `ReliefParams` → use in `_generate_relief` / `tiled_relief_heightmap` → `ParamSpec` in `features/relief.py` (its `run` copies only `ReliefParams` fields) → keep `app_gradio.py`/`service.py` in sync or accept they're legacy.
-- Legacy fields ignored: `tiling, refine, depth_smooth, depth_compress, normals, facial_detail`. Only `tile_detail` tiles.
+- The steps: [RELIEF_ENGINE.md](RELIEF_ENGINE.md). Both modes (`clay`, `photo_relief`) return `relief3d`, `shaded`, `heightmap`, `stl`.
+- Add a relief param: field in `ReliefParams` → use in `_clay_finish` / `_export_relief` → `ParamSpec` in `features/relief.py` (its `run` copies only `ReliefParams` fields) → list it in a section and, if the sliders should change it live, in `LIVE` (`web/src/tools.ts`, `studio.tsx`).
 
 ## 6. Models
 
-- **Local (`models.py`)**: lazy `lru_cache` loaders, `DEVICE = cuda|cpu`, outputs numpy in [0,1] at input size (depth: larger = nearer). Template in FEATURE_PLAYBOOK §5.
-- **Relief engine**: `data/models/relief_net/` (not in git), checked by `model_manager.relief_net_present()`; missing files → Clay mode falls back to DA-V2-L with a note. Photo mode also needs `data/models/depthue/`, fetched on first use (`fetch_depthue`).
-- **Core gate (`model_manager.py`)**: `CORE_REPOS` = BiRefNet + DA-V2. `status()` reports only these. Other HF models download silently on first use.
+- **Local (`models.py`)**: BiRefNet, Depthue Relief 2, GFPGAN. Lazy `lru_cache` loaders, `DEVICE = cuda|cpu`, outputs numpy in [0,1] at input size. Template in FEATURE_PLAYBOOK §5.
+- **Relief engine**: `data/models/relief_net/` (not in git), checked by `model_manager.relief_net_present()`; missing files → Clay mode stops with a plain message, Photo mode runs without the fine detail. Photo mode also needs `data/models/depthue/`, fetched by **Download models** or on first use (`fetch_depthue`).
+- **Core gate (`model_manager.py`)**: `CORE_REPOS` = BiRefNet. `status()` also reports our network and Depthue. GFPGAN downloads silently on first use.
 - **ComfyUI weights**: `comfy_manager` `*_MODELS` dicts → `COMFY_DIR/models/<subdir>/`. See FEATURE_PLAYBOOK §3.2.
 - **TTS (`models_tts.py`)**: Qwen3-TTS 1.7B (design/preset/clone) + MMS (hin/urd/eng). Hindi/Urdu route to MMS first. To add an MMS language: `_MMS_REPO`, `_MMS_NAME`, `text_to_speech._MMS_LANGUAGES`, and replace the `"hi" if Hindi else "ur"` ternary.
 - **Chat LLM (`llm_manager.py`)**: entries in `MODELS` (`label, repo, file, size_gb, tag, blurb`). `chat_stream` sends only `temperature, top_p, top_k, max_tokens`.
@@ -127,7 +122,7 @@ get(); preview_url()
 | Var | Default | Used by |
 |---|---|---|
 | `RELIEF_BACKEND` | `lite` | `backends.get_backend` (ignored when callers pass `"auto"`) |
-| `RELIEF_OUT_ROOT` | `data/jobs` (server), `data/relief_jobs` (service); relative to cwd | job dirs |
+| `RELIEF_OUT_ROOT` | `data/jobs`, relative to cwd | job dirs |
 | `RELIEF_LOG_FILE` | `data/server.log`; `""` turns it off | copy of everything printed to the server window (stdout/stderr tee + `uvicorn.error`, no access log), time-stamped, rotated to `.1` at 5 MB on start. Follow over SSH: `powershell -NoProfile -Command "Get-Content F:\relief\data\server.log -Wait -Tail 40"` |
 | `COMFYUI_DIR` | `<repo-parent>/ComfyUI` | `comfy_manager` |
 | `COMFYUI_URL` | `127.0.0.1:8188` | `comfy_manager`, `_comfy.ComfyUIClient` (read separately) |
@@ -139,14 +134,14 @@ get(); preview_url()
 | `SVG_PYTHON` | `svg/env/.venv/Scripts/python.exe` (Windows) | `features/image_to_svg` worker interpreter |
 | `RELIEF_API` | `http://localhost:8000` | `web/vite.config.ts` dev proxy |
 
-Runtime data: `data/jobs/<job>/` (inputs, artifacts, `job.json`), `data/hy3d_*.json`, `out/` (tests, Gradio), `~/.cache/huggingface`, torch hub dir, `COMFY_DIR/comfy.log(.prev)`, `COMFY_DIR/models/loras`, `LLAMA_DIR/llama-server.log`.
+Runtime data: `data/jobs/<job>/` (inputs, artifacts, `job.json`), `data/hy3d_*.json`, `out/` (tests), `~/.cache/huggingface`, torch hub dir, `COMFY_DIR/comfy.log(.prev)`, `COMFY_DIR/models/loras`, `LLAMA_DIR/llama-server.log`.
 
-Ports: API 8000 · Gradio 7860 · ComfyUI 8188 · llama-server 8899 · Vite 5173.
+Ports: API 8000 · ComfyUI 8188 · llama-server 8899 · Vite 5173.
 
 ## 9. Testing
 
-- `RELIEF_BACKEND=lite python test_geom.py`: geometry round-trip, uint16 + watertight STL.
+- `RELIEF_BACKEND=lite python test_geom.py`: geometry, uint16 + watertight STL, right way up.
 - `python test_pipeline.py`: `generate_relief(backend="lite")`, 16-bit PNG + watertight STL.
-- `python test_features.py`: the `relief` feature through the registry. It resolves `"auto"`, so it runs full models on the box.
+- `python test_features.py`: the tool list, `coerce`, local tools, and every ComfyUI graph with a stand-in client.
 - `python test_outline.py`, `test_polish.py`, `test_relief_windows.py`, `test_relief_picture.py`, `test_relief_photo.py`, `RELIEF_BACKEND=lite python test_clay.py`: Clay and Photo mode.
 - Not testable on the Mac: torch models, ComfyUI, TTS, CUDA llama.cpp, VRAM, texture bake. Verify on the box.

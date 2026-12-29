@@ -5,7 +5,7 @@ import type { FeatureSchema, LiveJob, Progress, RunRecord } from './api'
 import { fmtDur, relativeTime } from './api'
 import { ACCEPT, Button, FilePick, IconButton, Modal, Popover, Poster, Segmented, Select } from './ui'
 import { Icon } from './icons'
-import { artName, effective, engineState, extOf, iconOf, kindOf, small, toolName, toolOf } from './tools'
+import { artName, effective, engineState, extOf, iconOf, kindOf, small, toolName, toolOf, homeOf } from './tools'
 import { Examples } from './ClayPrompts'
 import Setup from './Setup'
 const ReliefViewer = lazy(() => import('./ReliefViewer'))      // three.js loads only when a 3D view is shown
@@ -126,8 +126,8 @@ function Files({ s, rec, view }: { s: Studio; rec: RunRecord; view?: View }) {
   // the picture for another tool: the one on screen, or for a 3D view the shaded picture
   const shown = view && view.id !== 'before' && (view.kind === 'image' || view.kind === 'compare') ? view.url : rec.artifacts.shaded || rec.artifacts.image || rec.artifacts.heightmap || Object.values(rec.artifacts).find((u) => kindOf(u) === 'image')
   const pic = shown && kindOf(shown) === 'image' && extOf(shown) !== 'SVG' ? shown : ''
-  const first = toolOf({ id: rec.feature, name: rec.name }).next || []
-  const others = s.features.filter((x) => x.needs_image && x.id !== rec.feature).map((x) => x.id)
+  const first = toolOf({ id: homeOf(rec.feature), name: rec.name }).next || []
+  const others = s.features.filter((x) => x.needs_image && x.id !== homeOf(rec.feature)).map((x) => x.id)
   const tools = [...first.filter((x) => others.includes(x)), ...others.filter((x) => !first.includes(x))]
   return (
     <div className={`files ${wait ? 'wait' : ''}`}>
@@ -153,7 +153,7 @@ function Shot({ s, h, big, onOpen }: { s: Studio; h: RunRecord; big?: boolean; o
 }
 function Recent({ s }: { s: Studio }) {
   const [all, setAll] = useState(false)
-  const mine = s.jobs.filter((h) => h.feature === s.activeId)
+  const mine = s.jobs.filter((h) => homeOf(h.feature) === s.activeId)
   if (!s.jobs.length) return null
   return (
     <div className="film">
@@ -183,7 +183,7 @@ export default function Stage({ s, onMenu, onPrompts }: { s: Studio; onMenu: () 
   const view = views.find((x) => x.id === viewId) || views[0]
   useEffect(() => { setViewId('') }, [f.id, rec?.job])       // a new result opens on its best view
 
-  const engine = engineState(f, s.comfy)
+  const engine = engineState(f, s.comfy, s.values)
   const running = s.runningHere || s.watchHere
   const setup = !running && !rec && engine === 'setup' && !s.offline
   const full = () => (document.fullscreenElement ? document.exitFullscreen() : win.current!.requestFullscreen()).catch(() => {})
@@ -236,8 +236,8 @@ export default function Stage({ s, onMenu, onPrompts }: { s: Studio; onMenu: () 
       </header>
       {s.offline && <div className="note bad" role="alert"><Icon name="warning" size={17} /><span className="grow"><b>The GPU PC is not answering.</b> It may be asleep: move its mouse. If that does not help, run start.bat there. This page connects again by itself.</span></div>}
       {!s.offline && s.watching && !s.watchHere && s.liveJob && <Elsewhere s={s} job={s.liveJob} />}
-      {lite && <div className="note warn"><Icon name="warning" size={17} /><span className="grow">{s.models!.busy ? <><b>Downloading the depth models.</b> <span className="mut">{s.models!.log?.[s.models!.log.length - 1]}</span></> : <><b>Rough preview only.</b> The depth models are not on this PC, so results have little detail.</>}</span>
-        {!s.models!.busy && <Button size="sm" onClick={s.downloadWeights}>Download (2.3 GB)</Button>}</div>}
+      {lite && <div className="note warn"><Icon name="warning" size={17} /><span className="grow">{s.models!.busy ? <><b>Downloading the relief models.</b> <span className="mut">{s.models!.log?.[s.models!.log.length - 1]}</span></> : <><b>Rough preview only.</b> The relief models are not on this PC, so results have little detail.</>}</span>
+        {!s.models!.busy && <Button size="sm" onClick={s.downloadWeights}>Download (0.5 GB)</Button>}</div>}
       <div className="window" ref={win}>{body()}</div>
       {showResult && m?.notice && <div className="note warn"><Icon name="warning" size={17} /><span>{m.notice}</span></div>}
       {showResult && <Files s={s} rec={rec!} view={view} />}

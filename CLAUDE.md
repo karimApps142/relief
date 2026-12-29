@@ -9,7 +9,6 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 - UI dev: `cd web && npm run dev` (:5173, proxies `/api` to :8000)
 - Tests (run from repo root, CPU): `RELIEF_BACKEND=lite python test_geom.py`, then `python test_pipeline.py`, `python test_features.py`, `python test_image2svg.py`, `python test_outline.py`, `python test_polish.py`, `python test_relief_windows.py`, `python test_relief_picture.py`, `python test_relief_photo.py` and `RELIEF_BACKEND=lite python test_clay.py`. Plain assert scripts; pytest is not configured.
 - UI typecheck (build does not typecheck): `cd web && npx tsc --noEmit -p .`
-- Legacy Gradio: `python app_gradio.py` (:7860)
 
 ## Where things live
 | Task | File |
@@ -20,7 +19,7 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 | Relief orchestration, params | `pipeline.py` (`ReliefParams`, `generate_relief`) |
 | Geometry math | `relief_core.py` |
 | Relief engine (Clay mode, default) | `relief_picture.py`, `relief_outline.py`, `relief_net.py`, `relief_windows.py`, `relief_polish.py`; Photo mode `relief_photo.py`; read `docs/RELIEF_ENGINE.md` |
-| The older Clay way | `relief_clay.py` (`clay_model` = `v2l`, `da3mono`) |
+| Relief helpers: fine tune, shaded picture | `relief_clay.py` |
 | CNC files: size in the PNG, TIFF/BMP, raised/sunk/mould | `relief_export.py` |
 | Clay-input prompts (ours in code; reference ones local-only in `data/`) | `clay_prompts.py`, `web/src/ClayPrompts.tsx` |
 | Lite vs full backend | `backends.py` |
@@ -32,7 +31,7 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 | Progress, VRAM telemetry | `relief_progress.py`, `system_info.py` |
 | UI: frame, state, window, settings | `web/src/App.tsx`, `studio.tsx`, `Stage.tsx`, `Inspector.tsx` |
 | UI: names, groups, engine parts per tool | `web/src/tools.ts` |
-| Legacy API / Docker | `service.py`, `Dockerfile` |
+| Docker (not tried) | `Dockerfile` |
 | Architecture details | `docs/ARCHITECTURE.md` |
 | Add/change a feature (checklist, templates) | `docs/FEATURE_PLAYBOOK.md` |
 | Job flow, VRAM, progress, lite mode, env | `docs/BACKEND_RUNTIME.md` |
@@ -47,7 +46,7 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 - Keep torch, `models` and `models_tts` imports inside `run()`: `features/__init__` imports every feature and the Mac has no torch.
 - Feature artifacts go flat in `out_dir` (URLs use the basename); return the main image under `image` or `heightmap`.
 - When you add a feature, route or UI hardcoding, or fix a listed bug, update the matching doc in `docs/` (see `docs/README.md`).
-- `ReliefParams` legacy fields (`tiling`, `refine`, `depth_smooth`, `depth_compress`, `normals`, `facial_detail`) are ignored. Only `tile_detail` controls tiling.
+- One tool per job, one model per task: extend a tool with a preset or `mode` before adding a new one. Old results of removed tools must still open (`MOVED` in `web/src/tools.ts`).
 - Changing `model_manager.CORE_REPOS` changes the lite→full gate on existing boxes.
 - ComfyUI, progress and `_RAW_CACHE` are process globals. Run one comfy job at a time.
 - `stop()` in `comfy_manager` kills only the ComfyUI process it started. Do not assume it stops an external one.
@@ -57,4 +56,3 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 - `relief_net.py` imports torch at the top: import it inside functions only.
 - Mac cannot run ComfyUI, full relief, or texture bake. Verify those on the box.
 - `image3d` rasterizer wheel is Windows cp311 only.
-- Keep `app_gradio` and `service.py` in sync with `pipeline` changes, or accept they are legacy.

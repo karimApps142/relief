@@ -157,7 +157,7 @@ class Counting(backends.LiteBackend):
 real_backend = backends.get_backend
 backends.get_backend = lambda name=None: Counting()
 pipeline._RAW_CACHE.clear()
-kw = dict(mode="clay", colormap="off")
+kw = dict(mode="clay")
 arts = generate_relief("out/p_rgb.png", "out/engine", ReliefParams(**kw))
 hm = cv2.imread(arts["heightmap"], cv2.IMREAD_UNCHANGED)
 assert hm.dtype == np.uint16 and hm.shape == (H, W) and hm[0, 0] == 0 and hm.max() > 64000
@@ -192,15 +192,15 @@ rp.relief_polish.polish, rp.relief_polish.low_relief = polish, low_relief
 assert passed == dict(flat=0.11, smoothing=0.22, details=0.33, groove=0.44, base=0.15, curve=1.3, low_relief=0.66), passed
 print("7 sliders ok")
 
-# 8. the network's files are missing: Depth Anything takes over and the user is told once
-Counting.net = False
-params = ReliefParams(**kw)
-arts = generate_relief("out/p_rgb.png", "out/engine", params)
-assert params.clay_model == "v2l" and len(params.notes) == 1
-assert "Depth Anything V2" in params.notes[0] and "commercial" in params.notes[0], params.notes
-assert os.path.exists(arts["heightmap"])
+# 8. on the GPU PC without the network's files: a plain message, no result from something else
+Counting.net, Counting.name = False, "full"
+try:
+    generate_relief("out/p_rgb.png", "out/engine", ReliefParams(**kw))
+    raise SystemExit("a missing engine must be told")
+except pipeline.EngineMissing as e:
+    assert e.plain and "not installed" in str(e) and "Photo" in str(e)
 backends.get_backend = real_backend
-print("8 fallback ok")
+print("8 missing engine ok")
 
 # 9. over HTTP: run, live and final retune, notice, BMP input
 from fastapi.testclient import TestClient

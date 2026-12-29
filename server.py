@@ -8,7 +8,6 @@ and new features appear automatically:
   GET  /api/jobs/{job}/{name}        -> the artifact file (PNG/STL/GLB/…)
 
 Run: uvicorn server:app --host 0.0.0.0 --port 8000
-(The legacy service.py and app_gradio.py still work during the migration.)
 """
 import functools
 import io
@@ -45,9 +44,6 @@ import llm_manager
 import system_info
 import relief_export
 import relief_progress
-
-_DEPTH_LABEL = {"depth-anything": "Depth-Anything-V2", "depth-anything-3": "Depth-Anything-3",
-                "sapiens": "Sapiens depth"}
 
 app = FastAPI(title="Relief Studio API")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"],
@@ -174,7 +170,7 @@ def models_status():
 
 @app.post("/api/models/download")
 def models_download():
-    """Download the CORE relief weights (BiRefNet + Depth-Anything-V2) in the
+    """Download the relief weights that can be downloaded in the
     background; the next relief run then uses the full GPU backend (no restart)."""
     return {"started": model_manager.download_async(), **model_manager.status()}
 
@@ -193,13 +189,6 @@ def comfy_install():
 @app.post("/api/comfy/download")
 def comfy_download():
     return {"started": comfy_manager.download_async(), **comfy_manager.status()}
-
-
-@app.post("/api/comfy/install-krea2-edit")
-def comfy_install_krea2_edit():
-    """Add-on installer for Image → Image 'Style reference' (ostris node + LoRA). Separate
-    from /install because the setup wizard is unreachable once the engine is ready."""
-    return {"started": comfy_manager.install_krea2_edit_async(), **comfy_manager.status()}
 
 
 @app.post("/api/comfy/start")
@@ -291,7 +280,7 @@ def llm_chat(payload: dict = Body(...)):
 # ---- Custom LoRAs: list / drag-drop upload / remove (drop-in, no restart) ----
 @app.get("/api/loras")
 def loras_list():
-    """Custom LoRA files available to text2img/img2img (ComfyUI/models/loras/*.safetensors)."""
+    """Custom LoRA files available to text2img/image_edit (ComfyUI/models/loras/*.safetensors)."""
     return {"loras": comfy_manager.list_loras()}
 
 
@@ -315,7 +304,7 @@ def loras_delete(name: str):
 def progress():
     """Unified live progress: ComfyUI sampler steps OR relief phase stepper, whichever
     is active (one workflow runs at a time). `preview` (a mid-run intermediate image, e.g.
-    the 2.5D-Relief depth map) rides ALL branches — including inactive, because there's a
+    the drawing of Vectorize) rides ALL branches — including inactive, because there's a
     real gap between the local stage stopping and ComfyUI's first progress tick."""
     from features._comfy import get_progress
     pv = {"preview": relief_progress.preview_url(), "preview_label": relief_progress.preview_label(),
@@ -389,30 +378,21 @@ def _human_size(nbytes):
     return f"{n:.1f} TB"
 
 
+_QWEN_EDIT = "Qwen-Image-Edit-2511 Q3"
+_MODELS = {"cutout": "BiRefNet", "face_restore": "GFPGAN 1.4", "image_edit": _QWEN_EDIT, "room_mockup": _QWEN_EDIT,
+           "apply_texture": _QWEN_EDIT, "text2img": "Krea-2-Turbo Q4_K_M", "image3d": "Hunyuan3D 2.0",
+           "image2svg": "Unlimited-SVG 3B (BF16)"}
+
+
 def _model_label(feat, coerced):
-    if feat.id == "image2svg":
-        return "Unlimited-SVG 3B (BF16)"
+    """The AI model behind a result, for its info card ("" = none, as for mesh_relief)."""
+    if feat.id == "relief":
+        return "Depthue Relief 2 + relief engine" if coerced.get("mode") == "photo_relief" else "Relief engine"
+    if feat.id == "upscale":
+        return "Juggernaut Reborn + Tile ControlNet" if coerced.get("mode") == "detail" else "4x-UltraSharp"
     if feat.id == "text2speech":
-        return {"clone": "Chatterbox (clone)", "design": "Indic Parler-TTS",
-                "preset": "Indic Parler-TTS"}.get(coerced.get("mode"), "Text-to-Speech")
-    if feat.engine == "comfy":
-        if feat.id == "upscale":
-            return coerced.get("model_name", "")
-        if feat.id == "clarity":
-            return "Clarity · " + coerced.get("checkpoint", "").replace(".safetensors", "")
-        if feat.id in ("image_edit", "room_mockup", "apply_texture", "relief_ai"):
-            return "Qwen-Image-Edit-2511 Q3"
-        return "Krea-2-Turbo " + coerced.get("quant", "Q4_K_M")
-    if feat.id == "relief" and coerced.get("mode") == "photo_relief":
-        return "Depthue Relief 2 + relief engine"
-    if feat.id == "relief" and coerced.get("mode") == "clay":
-        if coerced.get("clay_model") == "relief":
-            return "Relief engine"
-        if coerced.get("clay_model") == "da3mono":
-            return "Depth-Anything-3 Mono-L · clay"
-        tiles = coerced.get("clay_tiles", "off")
-        return "Depth-Anything-V2-L · clay" + ("" if tiles in (None, "off") else f" · tiled {tiles}")
-    return _DEPTH_LABEL.get(coerced.get("depth_model"), coerced.get("depth_model", ""))
+        return "MMS-TTS" if coerced.get("language") in ("Hindi", "Urdu") else "Qwen3-TTS 1.7B"
+    return _MODELS.get(feat.id, "")
 
 
 def _build_meta(feat, coerced, artifacts, duration):
@@ -576,6 +556,9 @@ async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: s
     own = (rec.get("meta") or {}).get("params") or {}      # the job's own settings are the base
     if rec.get("feature") != "relief" or own.get("mode") not in ("clay", "photo_relief"):
         raise HTTPException(400, "not a relief job with live settings")
+    if own["mode"] == "clay" and own.get("clay_model", "v2l" if "clay_mix" in own else "relief") != "relief":   # the first ones named no model
+        raise HTTPException(400, "This relief was made by an older model that is no longer in the program. "
+                                 "Press the main button to make it again.")
     inp = next(iter(sorted(out_dir.glob("input_*"))), None)
     if inp is None:
         raise HTTPException(404, "job input image not found")
@@ -594,11 +577,7 @@ async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: s
         from pipeline import ReliefParams, clay_retune
         fields = ReliefParams.__dataclass_fields__
         rp = ReliefParams(**{k: v for k, v in coerced.items() if k in fields})
-        rp.clay_res = int(rp.clay_res or 1260)
-        rp.colormap, rp.make_preview, rp.surface_smooth = "off", True, 0.0
-        arts = clay_retune(str(inp), str(out_dir), rp, backend="auto", final=is_final)
-        coerced["clay_model"] = rp.clay_model    # what really ran
-        return arts
+        return clay_retune(str(inp), str(out_dir), rp, backend="auto", final=is_final)
 
     t0 = time.monotonic()
     try:

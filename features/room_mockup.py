@@ -134,7 +134,7 @@ class RoomMockupFeature(Feature):
                            {"value": "plaster", "label": "Plaster"}, {"value": "gold", "label": "Gold"}]),
         ParamSpec("detail", "select", "balanced", "Design detail", control="seg",
                   help="Clean = crisp, well-defined, uncluttered carving — use this when it comes out "
-                       "messy/noisy. Ornate = more intricate. Also tunes the Clarity pass so it sharpens "
+                       "messy/noisy. Ornate = more intricate. Also tunes the last step so it sharpens "
                        "without inventing extra texture.",
                   choices=[{"value": "clean", "label": "Clean"}, {"value": "balanced", "label": "Balanced"},
                            {"value": "ornate", "label": "Ornate"}]),
@@ -149,10 +149,10 @@ class RoomMockupFeature(Feature):
                   help="Lightning sweet spot 4–8 (Fast only)."),
         ParamSpec("seed", "number", 0, "Seed", 0, 2_147_483_647, 1, control="stepper", group="advanced",
                   help="0 = random. Retry a few seeds if the placement/perspective isn't right."),
-        ParamSpec("clarity_upscale", "bool", True, "Clarity upscale (Balanced)", control="switch",
+        ParamSpec("clarity_upscale", "bool", True, "Enlarge and add detail", control="switch",
                   group="advanced",
-                  help="After the mockup, run Clarity Upscale (Balanced) on the result — sharpens the whole "
-                       "render and 2× size. Off to skip. Needs the Clarity models installed."),
+                  help="After the mockup, run Enlarge with added detail on the result — sharpens the whole "
+                       "render and 2× size. Off to skip. Needs the detail models (see the Enlarge tool)."),
     ]
 
     def run(self, inputs, params, out_dir):
@@ -202,10 +202,9 @@ class RoomMockupFeature(Feature):
         out = Path(out_dir) / "room_mockup.png"
         out.write_bytes(client.generate(graph, label="room-mockup", max_wait=900))
 
-        # optional finishing pass: reuse the Clarity feature to sharpen. 'Clean' makes it faithful
+        # optional finishing pass: Enlarge with added detail, to sharpen. 'Clean' makes it faithful
         # (low creativity) so it crisps the render instead of adding invented micro-texture.
         if params.get("clarity_upscale", True):
-            from .clarity import ClarityFeature
-            cf = ClarityFeature()
-            return cf.run({"image": str(out)}, cf.coerce(detail["clarity"]), out_dir)
+            from .upscale import add_detail
+            return add_detail(out, out_dir, **detail["clarity"])
         return {"image": str(out)}

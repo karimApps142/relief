@@ -16,7 +16,7 @@ Vite + React 18 + TypeScript + three.js. No router, no state library, no UI kit.
 | `ReliefViewer.tsx`, `ModelViewer.tsx` | 3D views, lazy-loaded (relief plate; any other GLB) |
 | `Setup.tsx`, `System.tsx` | Missing engine parts; drawer behind the machine card |
 | `ClayPrompts.tsx` | Picture prompts window and the four example pictures |
-| `LoraField.tsx`, `estimate.ts` | LoRA stack with upload; time estimate and presets of `clarity` |
+| `LoraField.tsx`, `estimate.ts` | LoRA stack with upload; time estimate and presets of Enlarge → **Add detail** |
 | `Chat.tsx`, `useChat.ts`, `markdown.tsx` | Local LLM chat (threads in localStorage, SSE), own markdown renderer (no raw HTML) |
 | `ui.tsx`, `icons.tsx`, `index.css` | Shared controls, icons, all styling |
 | `api.ts` | Types and fetch wrappers for every `/api` route |
@@ -30,7 +30,9 @@ Vite + React 18 + TypeScript + three.js. No router, no state library, no UI kit.
 5. A new picture clears the shown result; the old one stays in Recent.
 6. `openJob(rec)` shows an old result with its settings and its picture (`input`/`input2` from `/api/jobs`). `sendTo(id, url)` takes a result picture into another tool (`second: true` in `tools.ts` fills the second picture, for the room mockup).
 
-**Live tuning:** on a relief made in mode `clay` or `photo_relief`, a change in `LIVE` calls `retuneRelief(job, values, false)` after 120 ms; 900 ms after the last change in `LIVE_FILES` the files are rebuilt (`final`). One request at a time, the latest wins, 409 retries after 1 s. `filesOld` greys the download buttons, `tuning` shows "Updating…".
+**Old results of merged tools:** `homeOf` (`tools.ts` `MOVED`) says which tool shows them; `settingsFrom` drops settings and choices that no longer exist. Their other settings are not taken over (only `clarity` → `upscale` is). A record without `clay_model` but with `clay_mix` is from a removed model.
+
+**Live tuning:** on a relief made by today's models (`isLive`), a change in `LIVE` calls `retuneRelief(job, values, false)` after 120 ms; 900 ms after the last change in `LIVE_FILES` the files are rebuilt (`final`). One request at a time, the latest wins, 409 retries after 1 s. `filesOld` greys the download buttons, `tuning` shows "Updating…".
 
 **Another browser's job:** `watching` = the box runs a job that is not ours. An empty tool shows it live, otherwise a note with **Watch**. Stopping it asks first. The main button waits.
 
@@ -67,10 +69,10 @@ New control type: `control` union in `api.ts`, a branch in `ParamRow`, component
 | Location | Needed for a new feature? |
 |---|---|
 | `tools.ts` `TOOLS` | Recommended: group, name, button text. Without it the tool lands in "More" with its server name |
-| `tools.ts` `need` (`CORE`, `LIGHT`, `SHAPE`, `CLARITY`, `EDIT`) | **Yes** for a comfy feature with its own models or nodes, else it waits for the full Krea core. `Setup.tsx` and the main button both read it |
+| `tools.ts` `need` (`CORE`, `SHAPE`, `CLARITY`, `EDIT`), `needIf` when one choice of a setting needs other parts | **Yes** for a comfy feature with its own models or nodes, else it waits for the full Krea core. `Setup.tsx` and the main button both read it |
 | `api.ts` `ComfyStatus`, `System.tsx` list | **Yes** if you add a `status()` key |
 | `tools.ts` `LABELS`, `ART`, `ICONS` | Optional: plainer setting names, artifact names, menu icon |
-| `Inspector.tsx`: `relief` mode, `clarity` presets/estimate, `img2img` style-reference installer | No |
+| `Inspector.tsx`: `relief` mode, presets and time of `upscale` → `detail` | No |
 | `Stage.tsx`: `relief` examples and lite note, `room_mockup` view name, `ORDER` | No |
 
 An installed but stopped engine does not block: the server starts it with the run (up to about a minute).

@@ -5,9 +5,9 @@ import {
   FeatureSchema, RunRecord, Progress, SystemInfo, ModelsStatus, ComfyStatus,
   getFeatures, getProgress, getSystem, getJobs, getModelsStatus, modelsDownload, cancelRun,
   getComfyStatus, comfyInstall, comfyDownload, comfyStart, comfyRestart, comfyInterrupt,
-  comfyInstallKrea2Edit, runFeature, fmtDur, retuneRelief, BusyError,
+  runFeature, fmtDur, retuneRelief, BusyError,
 } from './api'
-import { toolName, toolOf } from './tools'
+import { homeOf, settingsFrom, toolName, toolOf } from './tools'
 
 export type RunState = 'idle' | 'submitting' | 'running'
 export type Toast = { id: number; tone: 'success' | 'info' | 'danger'; msg: string; action?: { label: string; run: () => void } }
@@ -18,12 +18,16 @@ const fromHash = () => decodeURIComponent(window.location.hash.slice(1))
 const free = (u?: Upload | null) => { if (u?.file && u.url) URL.revokeObjectURL(u.url) }
 
 // Settings that change a finished relief in place, and the ones that only change its files.
-export const LIVE = ['clay_mix', 'clay_detail', 'clay_profile', 'clay_smooth', 'clay_pit', 'clay_curve',
+export const LIVE = ['clay_detail', 'clay_smooth', 'clay_curve',
   'flat_areas', 'groove', 'clay_base', 'low_relief', 'photo_detail',
   'ft_brightness', 'ft_contrast', 'ft_intensity', 'ft_highlights', 'ft_shadows', 'ft_midtones', 'carve_side']
 export const LIVE_FILES = [...LIVE, 'relief_depth_mm', 'pixel_mm', 'out_size', 'stl_full', 'make_solid']
 const keyOf = (v: Record<string, any>, keys: string[]) => JSON.stringify(keys.map((k) => v?.[k]))
-export const isLive = (rec?: RunRecord | null) => !!rec && rec.feature === 'relief' && ['clay', 'photo_relief'].includes(rec.meta?.params?.mode)
+/** Can the sliders change this result? Not when it was made by a model that is no longer in the program. */
+export const isLive = (rec?: RunRecord | null) => {
+  const p = rec?.meta?.params
+  return rec?.feature === 'relief' && (p?.mode === 'photo_relief' || (p?.mode === 'clay' && (p.clay_model ?? ('clay_mix' in p ? 'v2l' : 'relief')) === 'relief'))
+}
 
 export function useStudio() {
   const [features, setFeatures] = useState<FeatureSchema[]>([])
@@ -131,9 +135,12 @@ export function useStudio() {
   }, [running])
 
   const openJob = useCallback((rec: RunRecord) => {
-    const f = rec.feature
+    const f = homeOf(rec.feature), tool = latest.current.features.find((x) => x.id === f), old = rec.meta?.params
     setErrors((s) => ({ ...s, [f]: '' }))
-    if (rec.meta?.params) setValues((s) => ({ ...s, [f]: { ...s[f], ...rec.meta.params } }))
+    if (old && tool && (f === rec.feature || rec.feature === 'clarity')) {
+      const set = settingsFrom(tool, rec.feature === 'clarity' ? { ...old, mode: 'detail' } : old)
+      setValues((s) => ({ ...s, [f]: { ...s[f], ...set } }))
+    }
     const back = (url?: string | null): Upload | null => (url ? { file: null, url, name: decodeURIComponent(url.split('/').pop() || '').replace(/^input2?_/, '') } : null)
     setInputs((s) => { free(s[f]); return { ...s, [f]: back(rec.input) } })          // the picture this job was made from
     setInputs2((s) => { free(s[f]); return { ...s, [f]: back(rec.input2) } })
@@ -247,10 +254,10 @@ export function useStudio() {
   }, [putFile, addToast])
 
   const downloadWeights = useCallback(() => {
-    modelsDownload().then(() => addToast('info', 'Downloading the depth models…')).catch((e) => addToast('danger', `Download did not start: ${e.message}`))
+    modelsDownload().then(() => addToast('info', 'Downloading the relief models…')).catch((e) => addToast('danger', `Download did not start: ${e.message}`))
   }, [addToast])
-  const doComfy = useCallback((which: 'install' | 'download' | 'start' | 'restart' | 'krea2edit') => {
-    const fn = { install: comfyInstall, download: comfyDownload, restart: comfyRestart, krea2edit: comfyInstallKrea2Edit, start: comfyStart }[which]
+  const doComfy = useCallback((which: 'install' | 'download' | 'start' | 'restart') => {
+    const fn = { install: comfyInstall, download: comfyDownload, restart: comfyRestart, start: comfyStart }[which]
     fn().then(refreshComfy).catch((e) => addToast('danger', `That did not work: ${e.message}`))
   }, [refreshComfy, addToast])
 

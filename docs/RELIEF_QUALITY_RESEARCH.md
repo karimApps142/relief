@@ -1,5 +1,8 @@
 # Relief quality + new-tools research (verified)
 
+> **History.** This research led to the first pipeline (depth models + normals + IC-Light). That code was removed on
+> 2026-12-29; the relief is now made by our own network ([RELIEF_ENGINE.md](RELIEF_ENGINE.md)). Kept for the reasoning and links.
+
 Research workflow: 5 angles + an adversarial verification pass, ~30 sources. Summary of
 what's confirmed and the roadmap. The user's hypothesis was: *don't feed the raw photo to
 the depth model — transform it into a clean "sculptural" intermediate first.*

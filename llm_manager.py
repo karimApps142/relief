@@ -58,8 +58,7 @@ LLAMA_GIT = "https://github.com/PrismML-Eng/llama.cpp"
 DEFAULT_CTX = int(os.environ.get("LLM_CTX", "8192"))
 
 # key -> spec. `size_gb` is the real on-disk size (verified against the HF API), shown in
-# the picker so a download is never a surprise. Both entries are full 27B chat models;
-# they differ only in how aggressively the weights are quantized.
+# the picker so a download is never a surprise.
 MODELS = {
     "ternary-q2": {
         "label": "Ternary Bonsai 27B · Q2_0",
@@ -69,15 +68,6 @@ MODELS = {
         "tag": "Quality",
         "blurb": "Ternary {-1,0,+1} weights at ~1.71 bits. Retains ~95% of the FP16 "
                  "model's benchmark score — the best answers this family gives.",
-    },
-    "binary-q1": {
-        "label": "Bonsai 27B · Q1_0",
-        "repo": "prism-ml/Bonsai-27B-gguf",
-        "file": "Bonsai-27B-Q1_0.gguf",
-        "size_gb": 3.80,
-        "tag": "Light",
-        "blurb": "The 1-bit companion — about half the footprint and noticeably faster "
-                 "to load, at some cost in reasoning quality. Good on a busy GPU.",
     },
 }
 DEFAULT_MODEL = "ternary-q2"

@@ -2,10 +2,10 @@
 import type { Studio } from './studio'
 import { Button } from './ui'
 import { Icon } from './icons'
-import { needModels, modelsReady, toolOf } from './tools'
+import { needModels, needOf, modelsReady, toolOf } from './tools'
 
 export default function Setup({ s }: { s: Studio }) {
-  const c = s.comfy!, t = toolOf(s.active!), n = t.need!
+  const c = s.comfy!, t = toolOf(s.active!), n = needOf(s.active!, s.values)
   const node = c.installed && (!n.nodeNeeded || !!c.nodes?.[n.node]), have = modelsReady(n, c), models = needModels(n, c)
   const steps = [
     { key: 'install' as const, done: node, title: c.installed ? 'Add the missing part' : 'Install the image engine', text: c.installed ? `${t.name} needs one more part of the image engine.` : 'ComfyUI, the program that makes the pictures.', button: c.installed ? 'Add' : 'Install' },

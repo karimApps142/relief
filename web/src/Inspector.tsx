@@ -100,13 +100,14 @@ export default function Inspector({ s, onPrompts }: { s: Studio; onPrompts: () =
     return () => { alive = false }
   }, [url])
   const learned = useRef('')
+  const detail = f.id === 'upscale' && effective(f, v, 'mode') === 'detail'      // Enlarge with added detail
   useEffect(() => {
-    if (s.record?.feature === 'clarity' && s.record.job !== learned.current) { learned.current = s.record.job; clarityLearn(s.record) }
+    if ((s.record?.feature === 'clarity' || (s.record?.feature === 'upscale' && s.record.meta?.params?.mode === 'detail')) && s.record.job !== learned.current) { learned.current = s.record.job; clarityLearn(s.record) }
   }, [s.record])
 
   const onSet = (p: ParamSpec, x: any) => {
-    if (f.id === 'clarity' && p.name === 'preset') Object.entries(CLARITY_PRESETS[x] || {}).forEach(([k, val]) => s.setVal(k, val))
-    if (f.id === 'clarity' && CLARITY_KEYS.includes(p.name) && v.preset !== 'custom') s.setVal('preset', 'custom')
+    if (detail && p.name === 'preset') Object.entries(CLARITY_PRESETS[x] || {}).forEach(([k, val]) => s.setVal(k, val))
+    if (detail && CLARITY_KEYS.includes(p.name) && v.preset !== 'custom') s.setVal('preset', 'custom')
     s.setVal(p.name, x)
   }
   const shown = f.params.filter((p) => isVisible(f, v, p))
@@ -128,7 +129,7 @@ export default function Inspector({ s, onPrompts }: { s: Studio; onPrompts: () =
 
   // ---- the main button ----
   const rec = s.record, liveRec = isLive(rec)
-  const engine = engineState(f, s.comfy)
+  const engine = engineState(f, s.comfy, v)
   const missing = f.needs_mesh ? (!s.input ? 'Choose a 3D model first.' : '')
     : f.needs_image2 && (!s.input || !s.input2) ? 'Choose both pictures first.'
     : f.needs_image && !s.input ? 'Choose a picture first.'
@@ -137,11 +138,9 @@ export default function Inspector({ s, onPrompts }: { s: Studio; onPrompts: () =
     : s.running ? `${toolName(s.runId, 'Another tool')} is running. Wait for it, or stop it there.`
     : s.watching ? `${toolName(s.liveJob!.feature, s.liveJob!.name)} is running on the GPU PC. Wait until it is done.`
     : engine === 'setup' ? 'Finish the setup on the left first.' : engine === 'checking' ? 'Checking the image engine…' : missing
-  const fresh = !!rec && !shown.some((p) => !(liveRec && LIVE_FILES.includes(p.name)) && rec.meta?.params?.[p.name] !== undefined && !same(rec.meta.params[p.name], effective(f, v, p.name)))
-  const est = f.id === 'clarity' ? clarityEstimate(v, dims) : null
+  const fresh = !!rec && rec.feature === f.id && (liveRec || f.id !== 'relief') && !shown.some((p) => !(liveRec && LIVE_FILES.includes(p.name)) && rec.meta?.params?.[p.name] !== undefined && !same(rec.meta.params[p.name], effective(f, v, p.name)))
+  const est = detail ? clarityEstimate(v, dims) : null
   const time = est ? `about ${fmtDur(est)}` : f.est_runtime.replace(/~/g, '').replace(/ s\b/g, ' sec').trim()
-  const styleMissing = f.id === 'img2img' && effective(f, v, 'style_ref') === true && s.comfy && !(s.comfy.nodes?.krea2edit && Object.values(s.comfy.krea2_edit_models || {}).length && Object.values(s.comfy.krea2_edit_models!).every(Boolean))
-  const installing = !!s.comfy?.busy && s.comfy.action === 'krea2_edit'
   const kind = f.needs_mesh ? 'mesh' as const : 'image' as const
 
   return (
@@ -161,11 +160,6 @@ export default function Inspector({ s, onPrompts }: { s: Studio; onPrompts: () =
         )}
 
         {basic.length > 0 && <div className="rows">{basic.map(row)}</div>}
-        {styleMissing && (
-          <div className="stack card"><b>One-time setup for style reference</b><span className="hint">Downloads 457 MB to the GPU PC and restarts the image engine.</span>
-            <Button size="sm" kind="copper" busy={installing} disabled={!!s.comfy?.busy} onClick={() => s.doComfy('krea2edit')}>{installing ? 'Installing…' : 'Install'}</Button>
-            {installing && <span className="hint cut">{s.comfy!.log[s.comfy!.log.length - 1]}</span>}</div>
-        )}
         {sections.map((sec) => {
           const ps = sec.keys.map(spec).filter(Boolean) as ParamSpec[]
           if (!ps.length) return null

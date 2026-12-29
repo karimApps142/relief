@@ -14,14 +14,6 @@ kornia                   # BiRefNet (background removal) loads remote code that 
 timm                     # BiRefNet backbone (timm) — without it from_pretrained raises ImportError
 facexlib                 # Face Restore: detect/align/paste (no basicsr — numpy-2 clean)
 spandrel                 # Face Restore: loads the GFPGAN net (clean loader, ComfyUI-proven)
-# Depth Anything 3 (optional depth backend). Its full deps (open3d -> numpy<2,
-# moviepy, pycolmap, xformers>=torch2.10) CONFLICT with our cu121/numpy-2 stack,
-# so install the package WITHOUT deps + only the light leaf deps the monocular
-# depth path needs. The heavy export/multi-view libs are stubbed at runtime in
-# models._da3(), so they are NOT required. Install on the box once:
-#   pip install --no-deps git+https://github.com/ByteDance-Seed/Depth-Anything-3
-#   pip install omegaconf e3nn typer addict jaxtyping roma plyfile
-#   (do NOT 'pip install xformers' — its latest needs torch>=2.10 and nukes cu121)
 # Text-to-Speech — Qwen3-TTS (Alibaba, open weights): voice DESIGN + CLONING + 9 presets,
 # 10 languages. A 2026 package with loose deps, so it runs IN this venv (no isolation) and is
 # imported lazily in models_tts.py (skipping it leaves the rest of the app unaffected). Once:

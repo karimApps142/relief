@@ -12,11 +12,10 @@ Start with the repo-root `CLAUDE.md` (commands, critical rules). Then read only 
 | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | Before trusting a behaviour; bugs and traps by area |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Code map: symbols per subsystem, HTTP API, feature catalog, models, deployment |
 | [RELIEF_ENGINE.md](RELIEF_ENGINE.md) | Clay mode: picture → height map with our own network, clean-up, settings, CNC files |
-| [RELIEF_QUALITY_RESEARCH.md](RELIEF_QUALITY_RESEARCH.md) | Relief algorithm rationale (mostly current) |
 
 ## Stale (history and rationale only, verify before trusting)
 
-`DEV_WORKFLOW_AND_HANDOVER.md`, `REMOTE_ACCESS_AND_DOCKER.md`, `WINDOWS_SETUP.md`, `UI_UX_DATA_SPEC.md`, `TEXT2IMG_KREA_PLAN.md`, `cnc-bas-relief-build-plan.md`, `parts/*`, `ui-ux/*` (design mockup). What's wrong in each: ARCHITECTURE.md §11.
+`RELIEF_QUALITY_RESEARCH.md`, `DEV_WORKFLOW_AND_HANDOVER.md`, `REMOTE_ACCESS_AND_DOCKER.md`, `WINDOWS_SETUP.md`, `UI_UX_DATA_SPEC.md`, `TEXT2IMG_KREA_PLAN.md`, `cnc-bas-relief-build-plan.md`, `parts/*`, `ui-ux/*` (design mockup). What's wrong in each: ARCHITECTURE.md §11.
 
 ## Keeping docs current
 

@@ -78,8 +78,8 @@ class ApplyTextureFeature(Feature):
         ParamSpec("loras", "lora", [], "LoRAs", control="lora", group="advanced",
                   help="Optional Qwen-Image-Edit LoRAs (e.g. tarn59 apply_texture) for a stronger effect. "
                        "Order doesn't matter — model-only LoRAs are additive."),
-        ParamSpec("clarity_upscale", "bool", False, "Clarity upscale (Balanced)", control="switch",
-                  group="advanced", help="Sharpen + 2× the result afterwards. Off by default. Needs the Clarity models."),
+        ParamSpec("clarity_upscale", "bool", False, "Enlarge and add detail", control="switch",
+                  group="advanced", help="Sharpen + 2× the result afterwards. Off by default. Needs the detail models (see the Enlarge tool)."),
     ]
 
     def run(self, inputs, params, out_dir):
@@ -108,7 +108,6 @@ class ApplyTextureFeature(Feature):
         out.write_bytes(client.generate(graph, label="apply-texture", max_wait=900))
 
         if params.get("clarity_upscale", False):
-            from .clarity import ClarityFeature
-            cf = ClarityFeature()
-            return cf.run({"image": str(out)}, cf.coerce({}), out_dir)
+            from .upscale import add_detail
+            return add_detail(out, out_dir)
         return {"image": str(out)}

@@ -82,8 +82,8 @@ export type Progress = {
   tiles_total?: number
   tiles_done?: number
   elapsed?: number
-  preview?: string | null   // mid-run intermediate image (e.g. the 2.5D-Relief depth map, live SVG)
-  preview_label?: string | null   // caption for that preview (null → default relief_ai caption)
+  preview?: string | null   // mid-run intermediate image (e.g. the SVG while it is drawn)
+  preview_label?: string | null   // caption for that preview
   job?: LiveJob | null   // the job the box is running now (any browser's), null when idle
 }
 
@@ -131,11 +131,9 @@ export type ComfyStatus = {
   dir: string
   url: string
   models: Record<string, boolean>
-  relight_models?: Record<string, boolean>
   hunyuan3d_models?: Record<string, boolean>
   clarity_models?: Record<string, boolean>
   qwen_edit_models?: Record<string, boolean>
-  krea2_edit_models?: Record<string, boolean>
   nodes?: Record<string, boolean>
   busy: boolean
   action: string | null
@@ -205,7 +203,6 @@ export const modelsDownload = () => post('/api/models/download')
 export const getComfyStatus = (): Promise<ComfyStatus> => get('/api/comfy/status')
 export const comfyInstall = () => post('/api/comfy/install')
 export const comfyDownload = () => post('/api/comfy/download')
-export const comfyInstallKrea2Edit = () => post('/api/comfy/install-krea2-edit')
 export const comfyStart = () => post('/api/comfy/start')
 export const comfyRestart = () => post('/api/comfy/restart')
 export const comfyInterrupt = () => post('/api/comfy/interrupt')

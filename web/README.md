@@ -1,4 +1,4 @@
-# Relief Studio — web UI (Vite + React + Tailwind)
+# Relief Studio — web UI (Vite + React)
 
 A **schema-driven** frontend for the modular feature API (`../server.py`). It
 fetches `/api/features` and renders each feature's UI from its param schema, so
@@ -29,5 +29,3 @@ cd web && npm install && npm run build               # -> web/dist
 .venv\Scripts\python.exe -m uvicorn server:app --host 0.0.0.0 --port 8000
 ```
 Open `http://100.88.161.66:8000`.
-
-> The legacy Gradio UI (`app_gradio.py`) still works unchanged during the migration.

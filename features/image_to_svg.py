@@ -116,13 +116,13 @@ def _check_cancel():
 
 
 def _cut_out_subject(src, dest):
-    """Mask the main subject (the Cutout feature's model) and put it on white, so the
+    """Mask the main subject (BiRefNet) and put it on white, so the
     model draws only the subject. Runs before the worker; _free_gpu() unloads the mask net."""
     import numpy as np
     from backends import get_backend
     with Image.open(src) as im:
         rgb = ImageOps.exif_transpose(im).convert("RGB")
-    mask = np.clip(np.asarray(get_backend("auto").remove_background(rgb, "lucida"),
+    mask = np.clip(np.asarray(get_backend("auto").remove_background(rgb),
                               np.float32), 0.0, 1.0)
     alpha = Image.fromarray((mask * 255).astype(np.uint8), "L")
     if alpha.size != rgb.size:

@@ -8,11 +8,13 @@ Companion docs: [BACKEND_RUNTIME.md](BACKEND_RUNTIME.md) (job flow, VRAM, progre
 | Type | Runs where | Copy this template | Example features |
 |---|---|---|---|
 | **Local CPU** (numpy/OpenCV/trimesh) | in-process | §2 local template | `mesh_relief` |
-| **Local GPU** (torch model in `models.py`) | in-process | §2 local template + §5 loader | `face_restore`, `cutout`, `depthmap` |
-| **ComfyUI** (one hand-built graph) | ComfyUI on :8188 | §3 comfy template | `upscale`, `relight`, `text2img` |
-| **Mixed** (local stage, then ComfyUI) | subprocess + ComfyUI | read `features/relief_ai.py` | `relief_ai`, `portrait` |
+| **Local GPU** (torch model in `models.py`) | in-process | §2 local template + §5 loader | `face_restore`, `cutout` |
+| **ComfyUI** (one hand-built graph) | ComfyUI on :8188 | §3 comfy template | `text2img`, `upscale` |
+| **Mixed** (local stage, then ComfyUI) | in-process + ComfyUI | read `room_mockup._cutout_design` | `room_mockup` |
 | **Isolated env** (model needs other torch/transformers pins) | subprocess in its own venv under the repo | read `features/image_to_svg.py` + `svg_worker.py` + `svg/setup_env.bat` | `image2svg` |
-| **Chain** (run another feature at the end) | either | §4.6 chaining | `image_edit` → `clarity` |
+| **Chain** (run another feature at the end) | either | §4.6 chaining | `image_edit` → `upscale` (add detail) |
+
+**First ask whether a tool already does the job.** A new style or use is usually a preset or a `mode` of an existing tool (as `upscale` does), not a new tool. A new model replaces the old one after a test; do not keep both.
 
 ## 1. Touchpoint checklist
 
@@ -89,7 +91,7 @@ For a feature that uses the relief backends (works in lite mode on the Mac), cop
 
 ## 3. ComfyUI feature template
 
-Based on `features/upscale.py` (smallest) with the seed/resize pattern from `features/relight.py`.
+Based on `features/text2img.py` (smallest).
 
 ```python
 """features/my_comfy.py"""
@@ -151,17 +153,16 @@ class MyComfyFeature(Feature):
 ```
 
 - Files rather than images (GLB etc.): `client.generate_file(graph, exts=(".glb",), max_wait=1800)`.
-- Multi-pass jobs: pass `total_steps=` to `generate` so the progress bar fills cumulatively (see `clarity.py`).
+- Multi-pass jobs: pass `total_steps=` to `generate` so the progress bar fills cumulatively (see `upscale.py`).
 - User LoRAs: a param named exactly `loras` (`ParamSpec("loras", "lora", [], "LoRAs", control="lora")`), then
   `graph[SAMPLER]["inputs"]["model"] = _lora.model_ref_with_loras(graph, base_model_ref, params.get("loras"))`.
   LoRA nodes get ids `lora0, lora1…`.
-- On-demand weight fetch inside `run`: copy `comfy_manager.ensure_upscaler`.
 
 ### 3.1 Graph id conventions (reuse when extending a family)
 
-- **Krea** (text2img, img2img): `16` UnetLoaderGGUF, `18` CLIPLoader(krea2), `4` VAELoader, `6` positive, `8` negative/zero-out, `10` EmptyLatentImage, `11` LoadImage, `12` VAEEncode, `2` KSampler, `3` VAEDecode, `22` SaveImage; style mode `20`, `21`.
-- **Qwen-Edit** (image_edit, room_mockup, apply_texture, relief_ai): `1` unet, `2` clip, `3` vae, `4` ModelSamplingAuraFlow, `6` Lightning LoRA (inserted later), `7` LoadImage, `8` FluxKontextImageScale, `9` VAEEncode, `10`/`11` text encode +/-, `12` KSampler (inserted last), `13` VAEDecode, `14` SaveImage, `15` second LoadImage. Model constants `_UNET, _CLIP, _VAE, _LIGHTNING` live in `image_edit.py` and are imported by the others; changing them changes all four features.
-- **IC-Light** (relight) `1`–`10`; **upscale** `1`–`4`; **clarity** builds ids with an `add()` counter.
+- **Krea** (text2img): `16` UnetLoaderGGUF, `18` CLIPLoader(krea2), `4` VAELoader, `6` positive, `8` negative/zero-out, `10` EmptyLatentImage, `2` KSampler, `3` VAEDecode, `22` SaveImage.
+- **Qwen-Edit** (image_edit, room_mockup, apply_texture): `1` unet, `2` clip, `3` vae, `4` ModelSamplingAuraFlow, `6` Lightning LoRA (inserted later), `7` LoadImage, `8` FluxKontextImageScale, `9` VAEEncode, `10`/`11` text encode +/-, `12` KSampler (inserted last), `13` VAEDecode, `14` SaveImage, `15` second LoadImage. Model constants `_UNET, _CLIP, _VAE, _LIGHTNING` live in `image_edit.py` and are imported by the others; changing them changes all three features.
+- **upscale** `1`–`4` for `exact`; `detail` builds ids with an `add()` counter.
 - `SaveImage.filename_prefix` = `"<subdir>/<letter>"`.
 
 ### 3.2 Adding ComfyUI weights and nodes (`comfy_manager.py`)
@@ -171,8 +172,7 @@ class MyComfyFeature(Feature):
 3. `status()`: `"my_models": {label: _path_ok(_dest(sub, p)) for label, (_, p, sub) in MY_MODELS.items()}`.
 4. Do **not** add to `MODELS` (that is the Krea engine gate).
 5. New node: `MY_GIT` const, `git clone --depth 1` block in `_install` (plus `pip install -r requirements.txt`), flag in `_nodes_status()`. Nodes load at ComfyUI boot; `_install` restarts it.
-6. Add-on installable after the engine is "ready": copy `install_krea2_edit_async` + its `/api/comfy/install-krea2-edit` route + `api.ts` wrapper.
-7. Then frontend rows 6–8 of §1.
+6. Then frontend rows 6–8 of §1.
 
 ## 4. Conventions
 
@@ -200,7 +200,7 @@ class MyComfyFeature(Feature):
 - Return `{key: str(path)}`. Every file **directly in `out_dir`** (URLs use the basename only), with a unique basename (chained features share `out_dir`). Name files after the feature: `my_feature.png`.
 - Put the main image under `image` (or `heightmap`): it drives the job thumbnail and `meta.dimensions`.
 - The UI picks the viewer from the **file extension**: `.glb/.gltf` → 3D viewer; png/jpg/jpeg/webp → image; wav/mp3/flac/ogg/m4a → audio player; everything else → download card.
-- Keys in use: `image`, `heightmap, stl, preview3d, relief_heat, heat3d`, `relit`, `depth_16bit, depth_preview, depth_heat, normal`, `cutout, mask`, `restored`, `depth_map, relief_16bit`, `model_glb, model_obj, model_stl, model_ply`, `audio`.
+- Keys in use: `image`, `relief3d, shaded, heightmap, stl, preview3d`, `cutout, mask`, `restored`, `svg`, `model_glb, model_obj, model_stl, model_ply`, `audio`.
 - Intermediate files (resized inputs) are saved into `out_dir` too. That's fine; they're downloadable but not listed unless returned.
 
 ### 4.4 Errors
@@ -216,15 +216,14 @@ class MyComfyFeature(Feature):
 
 ### 4.6 Chaining another feature
 ```python
-from .clarity import ClarityFeature          # lazy import inside run()
-cf = ClarityFeature()
-return cf.run({"image": str(out)}, cf.coerce({"creativity": 0.2}), out_dir)   # replace result
-# or merge: return {**arts, **cf.run(...)}
+from .upscale import add_detail          # lazy import inside run()
+return add_detail(out, out_dir, creativity=0.2)          # replaces the result
+# or merge: return {**arts, **add_detail(...)}
 ```
-`cf.coerce({})` gives clarity's "Balanced" preset (server defaults == UI preset). To reuse only a graph, import the builder: `from .upscale import _build_graph`.
+Without changes it runs the "Balanced" preset (server defaults == UI preset).
 
 ### 4.7 VRAM (12 GB RTX 3060)
-Rules are in [BACKEND_RUNTIME.md §2](BACKEND_RUNTIME.md). Short version: lazy torch imports; every loader in `unload_all()`; local GPU features call `ComfyUIClient().free()` first; heavy local stages before a ComfyUI stage go in a subprocess (`depth_worker.py` pattern); the chat LLM may still be loaded.
+Rules are in [BACKEND_RUNTIME.md §2](BACKEND_RUNTIME.md). Short version: lazy torch imports; every loader in `unload_all()`; local GPU features call `ComfyUIClient().free()` first; heavy local stages before a ComfyUI stage go in a subprocess; the chat LLM may still be loaded.
 
 ### 4.8 Icons
 Names in use: `box, portrait, scissors, layers, mountain, face, mesh, cube, text, image, pencil, frame, texture, upscale, sparkle, sun, speech`. Also available: `relief, waveform, mic, chat, brain, sliders, panel, layers, shuffle, download, upload, clock, check, warning`. An unknown name falls back to `cube`.

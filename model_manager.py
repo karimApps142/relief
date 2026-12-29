@@ -1,30 +1,16 @@
 """
-model_manager.py — check whether the relief GPU weights are present, and download
-them on demand (the in-UI "Download models" button). Only meaningful on the GPU box.
+model_manager.py: the models of the relief tools. What is there, and the "Download" button of the UI.
 
-The depth-based relief needs BiRefNet (subject masking) + a depth model. The default
-depth model is Depth-Anything-V2, so those two are the CORE gate that flips the relief
-backend from `lite` (crude CPU luminance) to `full`. Marigold (normals) is kept for the
-legacy normals path but is NOT required for depth relief, so it does not gate `full`.
-Sapiens / DA3 are selected per-run and download themselves on first use.
+  BiRefNet          cuts out the subject. Its presence switches the program from `lite` to `full` (CORE_REPOS)
+  relief engine     our own network for clay pictures. Trained by us, copied by hand, on no hub and not in git
+  Depthue Relief 2  reads ordinary photos
 """
 import threading
 from pathlib import Path
 from huggingface_hub import snapshot_download
 
-HF_REPOS = {                                    # everything the relief stack can use
-    "birefnet":         "ZhengPeng7/BiRefNet",
-    "depth_anything":   "depth-anything/Depth-Anything-V2-Large-hf",
-    "marigold_normals": "prs-eth/marigold-normals-v1-1",
-    # Cutout's default background-removal model (BiRefNet_HR fine-tune, ~885 MB). NOT core:
-    # it must never gate lite→full, or existing boxes would drop back to lite after an
-    # update. transformers fetches it on first use if it isn't cached.
-    "lucida":           "egeorcun/lucida",
-}
-# CORE = the minimum for full-quality depth relief; this is what gates lite→full.
-CORE_REPOS = {k: HF_REPOS[k] for k in ("birefnet", "depth_anything")}
-# Our own relief network (Clay mode, relief_net.py): relief_net.pt + da2s/. Trained by us, not on any hub and
-# not in git, so it does not gate anything: without it Clay mode falls back to Depth-Anything-V2.
+CORE_REPOS = {"birefnet": "ZhengPeng7/BiRefNet"}      # the switch lite -> full: changing it affects existing boxes
+# Our own relief network: relief_net.pt + da2s/. Without it Clay mode says so and Photo mode has less fine detail.
 RELIEF_NET = Path(__file__).resolve().parent / "data" / "models" / "relief_net"
 
 # Photo mode of the relief engine (relief_photo.py): Depthue Relief 2, about 100 MB, Apache-2.0. Fetched on first use
@@ -52,21 +38,25 @@ def relief_net_present() -> bool:
 
 def fetch_depthue() -> Path:
     """Folder of the photo model; downloads what is missing."""
-    if not all((DEPTHUE / name).is_file() for name in DEPTHUE_FILES):
+    if not _depthue_present():
         snapshot_download(DEPTHUE_REPO, revision=DEPTHUE_VERSION, local_dir=DEPTHUE, allow_patterns=DEPTHUE_FILES)
     return DEPTHUE
 
 
 def models_present() -> bool:
-    """True once the CORE weights (BiRefNet + Depth-Anything-V2) are cached."""
+    """True once the CORE weights are cached."""
     return all(_repo_present(r) for r in CORE_REPOS.values())
 
 
+def _depthue_present() -> bool:
+    return all((DEPTHUE / name).is_file() for name in DEPTHUE_FILES)
+
+
 def status() -> dict:
-    present = {name: _repo_present(repo) for name, repo in CORE_REPOS.items()}
     return {
-        "installed": all(present.values()),
-        "models": present,
+        "installed": models_present(),
+        "models": {"Relief engine (our own)": relief_net_present(), "Depthue Relief 2, reads photos": _depthue_present(),
+                   "BiRefNet, removes backgrounds": models_present()},
         "busy": _task["running"],
         "log": _task["log"][-40:],
         "error": _task["error"],
@@ -75,11 +65,13 @@ def status() -> dict:
 
 
 # ------------------------------------------------------------------------- download
-def download_models(progress=print, repos=None):
-    """Download the given repos (CORE by default) into the local HF cache."""
-    for name, repo in (repos or CORE_REPOS).items():
+def download_models(progress=print):
+    """Download everything that is on a hub: CORE into the local HF cache, Depthue into data/."""
+    for name, repo in CORE_REPOS.items():
         progress(f"downloading {name} ({repo}) …")
         snapshot_download(repo)
+    progress("downloading Depthue Relief 2 …")
+    fetch_depthue()
     progress("done")
 
 
@@ -90,7 +82,7 @@ def _log(msg):
 
 
 def download_async() -> bool:
-    """Kick off a background download of the CORE relief weights. Returns False if a
+    """Kick off a background download of the relief weights. Returns False if a
     download is already running."""
     with _lock:
         if _task["running"]:

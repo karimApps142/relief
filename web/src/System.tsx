@@ -14,7 +14,7 @@ export default function System({ s }: { s: Studio }) {
   const close = useRef(() => s.setSystemOpen(false)).current, ref = useDismiss(true, close)
   useEffect(() => { ref.current?.focus() }, [])
   const y = s.system, c = s.comfy
-  const engine = c ? ([c.models, c.relight_models, c.hunyuan3d_models, c.clarity_models, c.qwen_edit_models, c.krea2_edit_models].flatMap((m) => Object.entries(m || {})) as Array<[string, boolean]>).filter(([k], i, a) => a.findIndex((x) => x[0] === k) === i) : []
+  const engine = c ? ([c.models, c.qwen_edit_models, c.clarity_models, c.hunyuan3d_models].flatMap((m) => Object.entries(m || {})) as Array<[string, boolean]>).filter(([k], i, a) => a.findIndex((x) => x[0] === k) === i) : []
   return createPortal(
     <div className="scrim" style={{ padding: 0 }}>
       <div className="drawer" role="dialog" aria-modal="true" aria-label="GPU PC" tabIndex={-1} ref={ref} style={{ outline: 'none' }}>

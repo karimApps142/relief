@@ -15,6 +15,7 @@ export type Tool = {
   start?: string          // empty window: heading
   startText?: string      // empty window: one line under it
   need?: EngineNeed       // image-engine parts (comfy tools)
+  needIf?: { param: string; value: string; need: EngineNeed }    // other parts for one choice of a setting
   compare?: boolean       // open on a before/after view
   next?: string[]         // tools offered first under "Use in…"
   second?: boolean        // "Use in…" fills its second picture (the design, not the room)
@@ -23,7 +24,6 @@ export type Tool = {
 }
 
 const CORE: EngineNeed = { models: 'models', node: 'gguf', nodeNeeded: false, what: 'picture models', size: '11.7 GB' }
-const LIGHT: EngineNeed = { models: 'relight_models', node: 'iclight', nodeNeeded: true, what: 'light models', size: '3.7 GB' }
 const SHAPE: EngineNeed = { models: 'hunyuan3d_models', node: 'hy3dwrap', nodeNeeded: true, what: '3D model', size: '4.9 GB' }
 const CLARITY: EngineNeed = { models: 'clarity_models', node: 'usdu', nodeNeeded: true, what: 'detail models', size: '3.5 GB' }
 const EDIT: EngineNeed = { models: 'qwen_edit_models', node: 'gguf', nodeNeeded: true, what: 'picture-editing models', size: '19 GB' }
@@ -39,24 +39,18 @@ export const TOOLS: Record<string, Tool> = {
     next: ['room_mockup', 'apply_texture', 'upscale'],
     sections: [
       { id: 'size', title: 'Size', keys: ['pixel_mm', 'relief_depth_mm'], open: true },
-      { id: 'shape', title: 'Shape', keys: ['depth_model', 'da3_variant', 'tile_detail', 'face_crop', 'clay_profile', 'photo_detail', 'clay_detail', 'clay_smooth', 'flat_areas', 'groove', 'clay_mix', 'clay_pit', 'clay_curve', 'clay_base', 'low_relief'], open: true, live: true },
+      { id: 'shape', title: 'Shape', keys: ['photo_detail', 'clay_detail', 'clay_smooth', 'flat_areas', 'groove', 'clay_curve', 'clay_base', 'low_relief'], open: true, live: true },
       { id: 'tune', title: 'Fine tune', keys: FINE_TUNE, open: true, live: true },
       { id: 'files', title: 'File options', keys: ['carve_side', 'out_size', 'stl_full', 'make_solid'] },
-      { id: 'reading', title: 'How the picture is read', keys: ['picture_kind', 'background', 'clay_model', 'clay_tiles', 'clay_res'] },
+      { id: 'reading', title: 'How the picture is read', keys: ['picture_kind', 'background'] },
     ],
   },
-  portrait: { group: 'Make a relief', name: 'Portrait relief', blurb: 'For a photo of a face: evens out the light first', action: 'Make portrait relief', done: 'Portrait relief ready', start: 'Drop a photo of a face', startText: 'Shadows are removed before the relief is made.', need: LIGHT },
-  relief_ai: { group: 'Make a relief', name: 'AI relief', blurb: 'AI repaints a photo as a height map (no STL)', action: 'Make AI relief', done: 'AI relief ready', start: 'Drop a photo here', startText: 'The AI turns it into a detailed grey height map.', need: EDIT, next: ['relief'] },
   mesh_relief: { group: 'Make a relief', name: '3D model to relief', blurb: 'Flattens an STL, OBJ, GLB or PLY into a relief', action: 'Make relief', done: 'Relief ready', start: 'Drop a 3D model here', startText: 'STL, OBJ, GLB or PLY.' },
-  depthmap: { group: 'Make a relief', name: 'Depth map', blurb: 'Raw depth and surface direction of a photo', action: 'Make depth map', done: 'Depth map ready', start: 'Drop a picture here', startText: 'You get a 16-bit depth map, a heat map and a 3D view.' },
   cutout: { group: 'Prepare a picture', name: 'Remove background', blurb: 'Keeps the subject, clears the rest', action: 'Remove background', done: 'Background removed', start: 'Drop a picture here', startText: 'The background becomes transparent, black or white.', next: ['relief', 'upscale'] },
-  relight: { group: 'Prepare a picture', name: 'Even out light', blurb: 'Removes hard shadows from a portrait', action: 'Change light', done: 'Light changed', start: 'Drop a portrait here', startText: 'Hard shadows would be carved as wrong depth. This removes them.', need: LIGHT, compare: true, next: ['relief', 'portrait'] },
   face_restore: { group: 'Prepare a picture', name: 'Repair faces', blurb: 'Sharper eyes, skin and hair', action: 'Repair faces', done: 'Faces repaired', start: 'Drop a photo with a face', startText: 'Good for old, small or blurry photos.', compare: true, next: ['relief', 'upscale'] },
-  upscale: { group: 'Prepare a picture', name: 'Enlarge', blurb: 'About 4 times larger, true to the original', action: 'Enlarge', done: 'Picture enlarged', start: 'Drop a small picture here', startText: 'It becomes about 4 times larger.', need: CORE, compare: true, next: ['relief', 'cutout'] },
-  clarity: { group: 'Prepare a picture', name: 'Enlarge + add detail', blurb: 'AI invents fine detail while enlarging', action: 'Enlarge and add detail', done: 'Picture enlarged', start: 'Drop a picture here', startText: 'New fine detail is invented, so small things can change.', need: CLARITY, compare: true, next: ['relief', 'cutout'] },
-  image_edit: { group: 'Prepare a picture', name: 'Edit with words', blurb: 'Say what to change in the picture', action: 'Edit picture', done: 'Picture edited', start: 'Drop a picture here', startText: 'Then write what to change on the right.', need: EDIT, compare: true, next: ['relief', 'cutout'] },
+  upscale: { group: 'Prepare a picture', name: 'Enlarge', blurb: 'Larger and sharper, with new detail if you want', action: 'Enlarge', done: 'Picture enlarged', start: 'Drop a small picture here', startText: 'It becomes 2 to 4 times larger.', need: CORE, needIf: { param: 'mode', value: 'detail', need: CLARITY }, compare: true, next: ['relief', 'cutout'] },
+  image_edit: { group: 'Prepare a picture', name: 'Edit with words', blurb: 'Say what to change: light, style, objects', action: 'Edit picture', done: 'Picture edited', start: 'Drop a picture here', startText: 'Then write what to change on the right.', need: EDIT, compare: true, next: ['relief', 'cutout'] },
   text2img: { group: 'Create', name: 'Text to picture', blurb: 'Describe a picture and get it', action: 'Create picture', done: 'Picture ready', must: 'prompt', start: 'Describe your picture', startText: 'Write it in the box on the right, then press Create picture.', need: CORE, next: ['relief', 'image_edit'] },
-  img2img: { group: 'Create', name: 'Restyle a picture', blurb: 'A new picture based on yours', action: 'Restyle picture', done: 'Picture ready', start: 'Drop a picture here', startText: 'Then describe the new look on the right.', need: CORE, compare: true, next: ['relief', 'cutout'] },
   image3d: { group: 'Create', name: 'Picture to 3D model', blurb: 'A full 3D model you can turn around', action: 'Make 3D model', done: '3D model ready', start: 'Drop a picture of one object', startText: 'You get GLB, OBJ, STL and PLY files.', need: SHAPE },
   image2svg: { group: 'Create', name: 'Picture to SVG', blurb: 'Clean cutting lines from a logo or drawing', action: 'Make SVG', done: 'SVG ready', start: 'Drop a logo or drawing', startText: 'For laser, V-carving and signs. Not for photos.' },
   room_mockup: { group: 'Show a customer', name: 'Room mockup', blurb: 'Your design on a wall in a real room', action: 'Place in room', done: 'Mockup ready', second: true, need: EDIT, compare: true, next: ['upscale'] },
@@ -64,22 +58,30 @@ export const TOOLS: Record<string, Tool> = {
   text2speech: { group: 'More', name: 'Text to speech', blurb: 'Reads your text aloud', action: 'Read aloud', done: 'Speech ready', must: 'text', start: 'Write the text to read', startText: 'Type it on the right and choose a voice.' },
 }
 
+// Tools that were merged into another one. Their old results open there.
+const MOVED: Record<string, string> = { portrait: 'relief', relief_ai: 'relief', depthmap: 'relief', clarity: 'upscale', relight: 'image_edit', img2img: 'image_edit' }
+export const homeOf = (id: string) => MOVED[id] || id
+
 export function toolOf(f: { id: string; name: string; description?: string; engine?: string }): Tool {
   return TOOLS[f.id] || {
     group: 'More', name: f.name, blurb: f.description || '', action: 'Start', done: `${f.name} ready`,
     start: 'Drop a picture here', need: f.engine === 'comfy' ? CORE : undefined,
   }
 }
-const ICONS: Record<string, string> = { relief: 'mountain', mesh_relief: 'relief', relief_ai: 'brain' }      // so no two look alike
+const ICONS: Record<string, string> = { relief: 'mountain', mesh_relief: 'relief' }      // so no two look alike
 export const iconOf = (f: { id: string; icon: string }) => ICONS[f.id] || featureIcon(f.icon)
 export const toolName = (id: string, fallback: string) => TOOLS[id]?.name || fallback
 
 // ---- image engine: what a tool still misses ----
 export type EngineState = 'none' | 'checking' | 'setup' | 'stopped' | 'ready'
-export function engineState(f: FeatureSchema | null, c: ComfyStatus | null): EngineState {
+export function needOf(f: FeatureSchema, values: Record<string, any>): EngineNeed {
+  const t = toolOf(f), other = t.needIf
+  return (other && effective(f, values, other.param) === other.value ? other.need : t.need) || CORE
+}
+export function engineState(f: FeatureSchema | null, c: ComfyStatus | null, values: Record<string, any>): EngineState {
   if (!f || f.engine !== 'comfy') return 'none'
   if (!c) return 'checking'
-  const n = toolOf(f).need || CORE
+  const n = needOf(f, values)
   if (!c.installed || !modelsReady(n, c) || (n.nodeNeeded && !c.nodes?.[n.node])) return 'setup'
   return c.running ? 'ready' : 'stopped'
 }
@@ -111,11 +113,10 @@ export const small = (url: string, w: number) => (/\/api\/jobs\/.*\.(png|jpe?g|w
 
 // ---- settings: shorter or plainer names than the server's ----
 const LABELS: Record<string, string> = {
-  delight: 'Even out light first', upscale: 'Enlarge first', clarity_upscale: 'Enlarge and add detail after', pure_depth: 'Raw depth only', normals: 'Add surface detail',
-  normal_source: 'Detail from', cutout_design: 'Cut out the design first', fidelity: 'Stay close to original', black_bg: 'Black background', make_solid: 'Solid STL (3D printing)',
-  relief_depth_mm: 'Depth', stl_full: 'Full-size STL', quant: 'Model size', denoise: 'Change amount', ref_strength: 'Style strength', final_upscale: 'Enlarge 4× at the end',
-  colormap: 'Heat map colours', seed: 'Seed', resolution: 'Detail', 'text2img.prompt': 'Describe the picture', 'img2img.prompt': 'Describe the new look',
-  'image_edit.prompt': 'What should change?', 'room_mockup.prompt': 'Where to place it (optional)', 'text2speech.text': 'Text to read', 'relief.mode': 'Your picture is a',
+  clarity_upscale: 'Enlarge and add detail after', cutout_design: 'Cut out the design first', fidelity: 'Stay close to original', black_bg: 'Black background', make_solid: 'Solid STL (3D printing)',
+  relief_depth_mm: 'Depth', stl_full: 'Full-size STL', final_upscale: 'Enlarge 4× at the end',
+  seed: 'Seed', resolution: 'Detail', 'text2img.prompt': 'Describe the picture',
+  'image_edit.prompt': 'What should change?', 'room_mockup.prompt': 'Where to place it (optional)', 'text2speech.text': 'Text to read', 'relief.mode': 'Your picture is a', 'upscale.mode': 'How',
 }
 export const labelOf = (fid: string, p: ParamSpec) => LABELS[`${fid}.${p.name}`] || LABELS[p.name] || p.label
 
@@ -123,6 +124,15 @@ export const labelOf = (fid: string, p: ParamSpec) => LABELS[`${fid}.${p.name}`]
 export function effective(f: FeatureSchema, values: Record<string, any>, name: string) {
   const v = values[name]
   return v === undefined ? f.params.find((x) => x.name === name)?.default : v
+}
+/** Settings of an old result, without the ones this program no longer has. */
+export function settingsFrom(f: FeatureSchema, old: Record<string, any>) {
+  const out: Record<string, any> = {}
+  for (const p of f.params) {
+    const v = old[p.name], list = (p.choices || []).map((c: any) => (typeof c === 'string' ? c : c.value))
+    if (v !== undefined) out[p.name] = p.type === 'select' && list.length && !list.includes(v) ? p.default : v
+  }
+  return out
 }
 // Shown only if its condition holds AND the setting it depends on is itself shown.
 export function isVisible(f: FeatureSchema, values: Record<string, any>, p: ParamSpec, seen: string[] = []): boolean {

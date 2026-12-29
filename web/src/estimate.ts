@@ -1,4 +1,4 @@
-// Time estimate for "Enlarge + add detail" (mirrors features/clarity._estimate_runs). It follows
+// Time estimate for "Enlarge" with added detail (mirrors features/upscale._estimate_runs). It follows
 // the settings and learns from real runs: cost = tiles x passes x steps x tile^2 = pixel-steps
 // on the GPU; `c` (seconds per pixel-step) is kept per browser.
 import type { RunRecord } from './api'

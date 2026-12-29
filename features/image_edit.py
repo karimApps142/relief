@@ -1,9 +1,9 @@
 """features/image_edit.py — instruction image editing with Qwen-Image-Edit-2511 (GGUF) via ComfyUI.
 
-A TRUE image editor (unlike img2img's re-diffuse): upload an image + a text instruction and it
+A true image editor: upload an image + a text instruction and it
 edits precisely — add/remove/replace objects, change art style, relight, restyle — keeping the
 rest of the image consistent. Also does bas-relief / sculpture STYLE transforms by prompt (the
-"Bas-relief (CNC)" preset is tuned to feed the Relief tab → clean carveable geometry).
+"Bas-relief (CNC)" preset is tuned to feed Picture to relief → clean carveable geometry).
 
 Model: Qwen-Image-Edit-2511 (Qwen-Image / MMDiT) run as a GGUF unet so it fits a 12 GB card.
 Graph verified against the official Comfy-Org 2511 template:
@@ -42,13 +42,15 @@ _VAE = "qwen_image_vae.safetensors"
 _LIGHTNING = "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
 
 # style quick-prompts. 'basrelief' is tuned for CNC: shallow + single light + matte + flat bg
-# so the Relief/Depth tab reads it as clean geometry instead of baked shadows.
+# so the relief engine reads it as clean geometry instead of baked shadows.
 _PRESETS = {
     "custom": "",
     "basrelief": ("convert into a shallow bas-relief stone carving, carved in low relief, marble, "
                   "single soft raking light, matte surface, crisp clean carved edges, plain flat background"),
     "marble": "turn into a smooth carved white marble sculpture, polished stone, soft studio lighting",
     "bronze": "turn into a cast bronze sculpture, patinated metal, museum lighting",
+    "evenlight": ("remove all shadows and bright highlights, light the subject evenly from the front with soft flat "
+                  "light, keep the face, pose, details and background exactly the same"),
     "lineart": "convert into a clean engraved line relief, shallow carving, high contrast, flat background",
     # texture-free smooth sculpt → ideal input for depth/relief/STL (no baked texture or shadows to
     # confuse depth; even lighting so the geometry reads, not lighting-as-geometry).
@@ -96,7 +98,7 @@ class ImageEditFeature(Feature):
     id = "image_edit"
     name = "Image Edit"
     description = ("Edit an image from a text instruction (Qwen-Image-Edit-2511) — add/remove/replace, "
-                  "change art style, relight. Bas-relief (CNC) preset feeds the Relief tab.")
+                  "change art style, relight. Bas-relief (CNC) preset feeds Picture to relief.")
     needs_comfy = True
     engine = "comfy"
     icon = "pencil"
@@ -109,9 +111,10 @@ class ImageEditFeature(Feature):
                   placeholder="e.g. 'change the background to a forest', 'make it a marble statue'…",
                   help="Plain-language edit. Combines with the Style preset below."),
         ParamSpec("preset", "select", "custom", "Style preset",
-                  help="Quick prompts. Bas-relief (CNC) is tuned to feed the Relief/Depth tab. "
+                  help="Quick prompts. Bas-relief (CNC) is tuned to feed Picture to relief. "
                        "Prepended to your instruction.",
                   choices=[{"value": "custom", "label": "Custom (prompt only)"},
+                           {"value": "evenlight", "label": "Even out the light"},
                            {"value": "basrelief", "label": "Bas-relief (CNC)"},
                            {"value": "marble", "label": "Marble sculpt"},
                            {"value": "bronze", "label": "Bronze sculpt"},
@@ -131,10 +134,10 @@ class ImageEditFeature(Feature):
                        "strength. Order does NOT change the result — model-only LoRAs are additive weight "
                        "deltas that combine commutatively; each LoRA's strength scales its effect. Use "
                        "LoRAs trained for Qwen-Image-Edit — a non-matching one silently does nothing."),
-        ParamSpec("clarity_upscale", "bool", True, "Clarity upscale (Balanced)", control="switch",
+        ParamSpec("clarity_upscale", "bool", True, "Enlarge and add detail", control="switch",
                   group="advanced",
-                  help="After editing, run Clarity Upscale (Balanced) on the result — adds fine detail "
-                       "and 2× size. Off to skip. Needs the Clarity models installed (see the Clarity tab)."),
+                  help="After editing, run Enlarge with added detail on the result — adds fine detail "
+                       "and 2× size. Off to skip. Needs the detail models (see the Enlarge tool)."),
     ]
 
     def run(self, inputs, params, out_dir):
@@ -156,9 +159,8 @@ class ImageEditFeature(Feature):
         out = Path(out_dir) / "image_edit.png"
         out.write_bytes(client.generate(graph, label="image-edit", max_wait=900))
 
-        # optional finishing pass: reuse the Clarity feature (Balanced preset) on the edited image.
+        # optional finishing pass: Enlarge with added detail (preset Balanced) on the edited image.
         if params.get("clarity_upscale"):
-            from .clarity import ClarityFeature
-            cf = ClarityFeature()
-            return cf.run({"image": str(out)}, cf.coerce({}), out_dir)
+            from .upscale import add_detail
+            return add_detail(out, out_dir)
         return {"image": str(out)}

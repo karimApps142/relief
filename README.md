@@ -6,9 +6,9 @@ A local, GPU-backed AI studio with a schema-driven React UI. Modular features:
   prompts in the app) becomes a clean **heightmap** (16-bit PNG, TIFF, BMP) + **STL** with a live 3D
   view, ready for CNC carving. Our own relief network reads the heights
   ([docs/RELIEF_ENGINE.md](docs/RELIEF_ENGINE.md)). Photo mode makes the relief straight from a normal photo.
-- **Text → Image**, **Image → Image**, **Upscale** — backed by **Krea-2-Turbo (GGUF)** running in
-  a ComfyUI engine that the app installs, downloads, and launches for you (you never open ComfyUI).
-- **Chat** — a ChatGPT-style conversation with **Bonsai 27B** (Prism ML's ternary / 1-bit
+- **Text → picture**, **Enlarge**, **Edit with words**, **Room mockup** and more — run in a
+  ComfyUI engine that the app installs, downloads, and launches for you (you never open ComfyUI).
+- **Chat** — a ChatGPT-style conversation with **Bonsai 27B** (Prism ML's ternary
   quantization of Qwen3.6-27B) running locally via llama.cpp. Streaming replies, markdown + code
   blocks, collapsible thought process, and per-thread history. See below.
 
@@ -33,9 +33,9 @@ start.bat
 
 Then open **http://localhost:8000** (or the box's own address, port 8000).
 
-> First run: on the **Relief** tab click **Download models** (BiRefNet + Depth-Anything, ~2.3 GB)
+> First run: on the **Relief** tab click **Download models** (BiRefNet + Depthue, ~0.5 GB)
 > and copy the relief engine's files to `data/models/relief_net/` (they are not in git); without them
-> Clay mode uses the older way. For the image tabs, the **Set up the image engine** wizard installs ComfyUI and
+> Clay mode does not run. For the image tabs, the **Set up the image engine** wizard installs ComfyUI and
 > downloads the Krea models — all from buttons in the UI. No env vars needed.
 
 ## Manual launch (what the launcher runs)
@@ -45,7 +45,7 @@ Then open **http://localhost:8000** (or the box's own address, port 8000).
 .venv\Scripts\python.exe -m uvicorn server:app --host 0.0.0.0 --port 8000   # Windows
 ```
 
-`lite` vs `full`: the relief feature uses crude CPU depth until the GPU weights are present, then
+`lite` vs `full`: the relief feature gives a rough stand-in until the GPU weights are present, then
 switches to `full` automatically (no restart).
 
 ## First-time setup (per machine)
@@ -75,9 +75,8 @@ Open the **Chat** tab in the icon rail. It walks through a one-time setup:
    | Model | File | Size | Notes |
    | :--- | :--- | ---: | :--- |
    | Ternary Bonsai 27B · Q2_0 | `Ternary-Bonsai-27B-Q2_0.gguf` | 7.17 GB | ~1.71 bits/weight, ~95% of FP16 quality |
-   | Bonsai 27B · Q1_0 | `Bonsai-27B-Q1_0.gguf` | 3.80 GB | the 1-bit companion — lighter, lower quality |
 
-3. **Load into VRAM.** Only one model is resident at a time; loading one unloads the depth models
+3. **Load into VRAM.** Loading it unloads the relief models
    and stops ComfyUI, because a 27B model and a Krea checkpoint do not co-exist on a 12 GB card.
    "Unload · free VRAM" in the settings drawer hands the GPU back to the image features.
 

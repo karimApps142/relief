@@ -1,9 +1,8 @@
 # The relief engine (Clay mode)
 
 How a grey picture of a relief becomes a height map that is ready to carve. This is the default way of the
-`relief` feature (`mode="clay"`, `clay_model="relief"`). The older ways (`v2l`, `da3mono`) are in
-ARCHITECTURE.md §4.3. `mode="photo_relief"` (**Photo**) makes the relief straight from a photo, see below;
-`mode="photo"` (**Photo (older)**) is the tiled depth from before the engine.
+`relief` feature (`mode="clay"`). `mode="photo_relief"` (**Photo**) makes the relief straight from a photo, see below.
+There are no other ways: the older depth models were removed on 2026-12-29.
 
 The program does not make pictures. The client turns a photo into a grey clay picture with ChatGPT or Nano
 Banana and one of our prompts (`clay_prompts.py`, shown under **Picture prompts**).
@@ -54,11 +53,10 @@ Heights are float32 0..1 everywhere: 0 is the plate, 1 the highest point. `sil` 
 - Next to it runs **Depth-Anything-V2-Small**, unchanged (Apache-2.0): it sees which parts lie in front.
 - **Files:** `data/models/relief_net/relief_net.pt` and `data/models/relief_net/da2s/`. They are **not in git**
   (`data/` is ignored): copy them by hand. `model_manager.relief_net_present()` checks them; without them Clay
-  mode runs with Depth Anything V2 Large and tells the user (`pipeline._check_engine`).
-- **Core weights:** the engine also needs **Download models** (BiRefNet, Depth Anything V2 Large). Without them the
-  whole program is in lite mode, and Clay mode gives a rough stand-in with the note "Do not carve it".
-- **Licence:** our own weights plus Apache-2.0, so free for commercial work. The older way uses
-  Depth-Anything-V2-**Large**, which is CC BY-NC (not for commercial work).
+  mode stops with a message (`pipeline._check_engine`).
+- **Core weights:** the engine also needs **Download models** (BiRefNet). Without it the whole program is in lite
+  mode, and Clay mode gives a rough stand-in with the note "Do not carve it".
+- **Licence:** our own weights plus Apache-2.0, so free for commercial work.
 - **Memory:** about 1 GB per million pixels, so at most about 1.5 GB: one window or the whole at 1024 px at a time.
   On Windows a full graphics card does not raise an error, it spills into slow shared memory; `relief_net._sizes`
   therefore asks how much is free and reads that part at a smaller size.
@@ -109,5 +107,5 @@ runs, without the fine detail and with a note.
 ## Tests
 
 `python test_outline.py`, `python test_polish.py`, `python test_relief_windows.py`, `python test_relief_picture.py`
-(the whole way with the lite stand-in), `python test_relief_photo.py` (Photo mode), `RELIEF_BACKEND=lite python test_clay.py` (the older way, retune, prompts). The network itself is only
+(the whole way with the lite stand-in), `python test_relief_photo.py` (Photo mode), `RELIEF_BACKEND=lite python test_clay.py` (fine tune, live changes, output size, old results, prompts). The network itself is only
 tested on the box.

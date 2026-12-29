@@ -7,7 +7,7 @@ hand-authored from the official Krea workflow's GGUF path (UnetLoaderGGUF -> KSa
 
 Prereqs on the box (see docs/TEXT2IMG_KREA_PLAN.md): ComfyUI + ComfyUI-GGUF running
 on :8188 with these files present:
-  models/unet/krea2_turbo-Q4_K_M.gguf   (or another quant)
+  models/unet/krea2_turbo-Q4_K_M.gguf
   models/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
   models/vae/qwen_image_vae.safetensors
 Point this module at it with COMFYUI_URL (default 127.0.0.1:8188).
@@ -18,6 +18,8 @@ from pathlib import Path
 from .base import Feature, ParamSpec
 from ._comfy import ComfyUIClient
 from . import _lora
+
+_MODEL = "krea2_turbo-Q4_K_M.gguf"
 
 
 def _build_graph(prompt, width, height, steps, seed, gguf, loras=None):
@@ -60,10 +62,6 @@ class Text2ImgFeature(Feature):
         ParamSpec("prompt", "text", "", "Prompt", placeholder="Describe what to generate…"),
         ParamSpec("width", "number", 1024, "Width", 512, 2048, 64, control="slider", suffix=" px"),
         ParamSpec("height", "number", 1024, "Height", 512, 2048, 64, control="slider", suffix=" px"),
-        ParamSpec("quant", "select", "Q4_K_M", "Quantization", control="seg", group="advanced",
-                  help="Quality vs VRAM — higher is heavier.",
-                  choices=[{"value": "Q3_K_M", "label": "Q3"}, {"value": "Q4_K_M", "label": "Q4"},
-                           {"value": "Q5_K_M", "label": "Q5"}, {"value": "Q6_K", "label": "Q6"}]),
         ParamSpec("steps", "number", 8, "Steps", 4, 20, 1, control="slider", group="advanced",
                   help="Turbo is tuned for 8 steps."),
         ParamSpec("seed", "number", 0, "Seed", 0, 2_147_483_647, 1, control="stepper", group="advanced",
@@ -78,7 +76,7 @@ class Text2ImgFeature(Feature):
         graph = _build_graph(prompt=params.get("prompt", ""),
                              width=params["width"], height=params["height"],
                              steps=params["steps"], seed=seed,
-                             gguf=f"krea2_turbo-{params['quant']}.gguf",
+                             gguf=_MODEL,
                              loras=params.get("loras"))
         png = ComfyUIClient().generate(graph)
         out = Path(out_dir) / "text2img.png"

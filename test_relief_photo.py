@@ -85,7 +85,7 @@ class Photo(backends.LiteBackend):
         self.calls.append("fine")
         return (dome + stripes) * sil
 
-    def remove_background(self, image, model=None):
+    def remove_background(self, image):
         self.calls.append("mask")
         return head
 
@@ -93,7 +93,7 @@ class Photo(backends.LiteBackend):
 real = backends.get_backend
 backends.get_backend = lambda name=None: Photo()
 pipeline._RAW_CACHE.clear()
-kw = dict(mode="photo_relief", clay_model="v2l", colormap="off")                # a left-over engine choice does not matter
+kw = dict(mode="photo_relief")
 params = ReliefParams(**kw)
 arts = generate_relief("out/photo.png", "out/photo_job", params)
 hm = cv2.imread(arts["heightmap"], -1)
@@ -104,7 +104,7 @@ sharp, soft = (cv2.imread(clay_retune("out/photo.png", "out/photo_job", ReliefPa
                                       final=True)["heightmap"], -1).astype(int) for d in (1.0, 0.0))
 assert np.abs(sharp - soft).max() > 300
 assert sorted(Photo.calls) == ["fine", "mask", "shape"], Photo.calls
-generate_relief("out/photo.png", "out/photo_job", ReliefParams(mode="clay", colormap="off"))
+generate_relief("out/photo.png", "out/photo_job", ReliefParams(mode="clay"))
 assert len(Photo.calls) == 4, "Clay and Photo results must not share the cache"
 Photo.net = False
 params = ReliefParams(**kw)
@@ -116,28 +116,8 @@ print("5 pipeline ok")
 # 6. settings and HTTP: the right sliders, the model label, live and final retune
 from features.relief import ReliefFeature
 
-names = {q.name: q for q in ReliefFeature.params}
-
-
-def shown(name, **set_to):
-    """The rule of Controls.tsx `visible`."""
-    value = lambda n: set_to.get(n, names[n].default)
-
-    def holds(c):
-        if c.get("or") and holds(c["or"]):
-            return True
-        want = c["value"] if isinstance(c["value"], list) else [c["value"]]
-        return shown(c["param"], **set_to) and value(c["param"]) in want
-    return not names[name].depends_on or holds(names[name].depends_on)
-
-
-for old in ("relief", "v2l"):
-    now = dict(mode="photo_relief", clay_model=old)
-    assert all(shown(n, **now) for n in ("photo_detail", "flat_areas", "clay_detail", "clay_smooth", "groove", "clay_base",
-                                         "low_relief", "background", "ft_contrast")), old
-    assert not any(shown(n, **now) for n in ("clay_model", "clay_tiles", "clay_mix", "clay_res", "picture_kind", "depth_model"))
-assert shown("groove", mode="clay") and not shown("photo_detail", mode="clay") and not shown("groove", mode="clay", clay_model="v2l")
-assert shown("tile_detail", mode="photo") and not shown("groove", mode="photo") and not shown("photo_detail", mode="photo")
+only = {m: {q.name for q in ReliefFeature.params if q.depends_on == {"param": "mode", "value": m}} for m in ("clay", "photo_relief")}
+assert only == {"clay": {"picture_kind"}, "photo_relief": {"photo_detail"}}, only
 
 from fastapi.testclient import TestClient
 import server

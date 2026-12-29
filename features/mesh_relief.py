@@ -1,8 +1,7 @@
 """features/mesh_relief.py — turn a 3D model into a CNC bas-relief (orthographic project).
 
 Upload an OBJ/STL/GLB/PLY (from ZBrush/Blender/a scan, or — later — the Image→3D tool) →
-project the chosen view to a 16-bit heightmap → relief STL. Captures true z-order
-(ears/nose/profiles) that monocular depth can't. This is the 'project a 3D model to a
+project the chosen view to a 16-bit heightmap → relief STL. This is the 'project a 3D model to a
 heightmap' workflow that ZBrush 'Bas Relief' / Carveco / Aspire use. Local, CPU-only.
 """
 from pathlib import Path
@@ -47,10 +46,9 @@ class MeshReliefFeature(Feature):
 
         depth, mask = rc.mesh_to_heightmap(loaded, view=params.get("view", "front"),
                                            resolution=int(params["resolution"]))
-        height = rc.tiled_relief_heightmap(depth, mask, invert=bool(params.get("invert")),
-                                           base=0.5, fig_span=0.45,
-                                           bg=(0.0 if params.get("black_bg", True) else None))
-        height16 = rc.to_heightmap_16bit(height, normalize=False)
+        height = rc.seat_on_plate(depth, mask, invert=bool(params.get("invert")),
+                                  bg=0.0 if params.get("black_bg", True) else 0.5)
+        height16 = rc.to_heightmap_16bit(height)
         png = out / "relief_heightmap.png"; cv2.imwrite(str(png), height16)
 
         if params.get("make_solid"):

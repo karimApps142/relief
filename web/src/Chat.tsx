@@ -15,8 +15,7 @@ const ASK = [
 ]
 
 const ABOUT: Record<string, string> = {          // plainer than the catalogue text
-  'ternary-q2': 'Gives the best answers. Needs more graphics memory.',
-  'binary-q1': 'Half the size and faster to start, but makes more mistakes.',
+  'ternary-q2': 'Good answers. Uses about 7 GB of graphics memory while it runs.',
 }
 
 function Log({ lines }: { lines: string[] }) {
@@ -39,7 +38,7 @@ function ModelCard({ m, c, about }: { m: LlmModel; c: ChatState; about?: boolean
       {about && <span className="hint">{ABOUT[m.key] || m.blurb}</span>}
       {llm.progress?.key === m.key ? <Loading p={llm.progress} />
         : on ? <span className="hflex" style={{ color: 'var(--green)', fontWeight: 600 }}><Icon name="check" size={14} sw={2.4} />In use</span>
-        : here ? <div className="hflex"><Button size="sm" kind={about && llm.built ? 'copper' : 'plain'} busy={starting} disabled={blocked || !llm.built} onClick={() => c.loadModel(m.key)}>{starting ? 'Starting…' : 'Use this model'}</Button>{!llm.built && <span className="hint">Install the engine first.</span>}</div>
+        : here ? <div className="hflex"><Button size="sm" kind={about && llm.built ? 'copper' : 'plain'} busy={starting} disabled={blocked || !llm.built} onClick={() => c.loadModel(m.key)}>{starting ? 'Starting…' : 'Start'}</Button>{!llm.built && <span className="hint">Install the engine first.</span>}</div>
         : <div><Button size="sm" disabled={blocked} onClick={() => c.download([m.key])}>Download</Button></div>}
     </div>
   )
@@ -52,7 +51,7 @@ function ChatSetup({ c }: { c: ChatState }) {
   const installing = llm.busy && llm.action === 'install'
   return (
     <div className="chat-scroll"><div className="chat-col vflex" style={{ gap: 16 }}>
-      <div><h2 style={{ fontSize: 20, fontWeight: 660 }}>{llm.built ? 'Choose a chat model' : 'Set up the chat once'}</h2><p className="mut" style={{ marginTop: 4 }}>It runs on your own PC. Nothing is sent to the internet.</p></div>
+      <div><h2 style={{ fontSize: 20, fontWeight: 660 }}>{llm.built ? 'Start the chat' : 'Set up the chat once'}</h2><p className="mut" style={{ marginTop: 4 }}>It runs on your own PC. Nothing is sent to the internet.</p></div>
       {!llm.built && (
         <section className="card stack">
           <div className="hflex"><b className="grow">1. Install the chat engine</b><Button size="sm" kind="copper" busy={installing} disabled={llm.busy} onClick={c.install}>{installing ? 'Installing…' : 'Install'}</Button></div>
@@ -63,7 +62,7 @@ function ChatSetup({ c }: { c: ChatState }) {
         </section>
       )}
       <section className="stack" style={{ gap: 8 }}>
-        {!llm.built && <b>2. Choose a model</b>}
+        {!llm.built && <b>2. Get the chat model</b>}
         {llm.catalog.map((m) => <ModelCard key={m.key} m={m} c={c} about />)}
         {(llm.action === 'download' || llm.action === 'start') && (llm.busy || llm.error) && <Log lines={llm.log} />}
         {Object.values(llm.models).some(Boolean) && <span className="hint" style={{ overflowWrap: 'anywhere' }}>Models are stored in {llm.models_dir}</span>}
