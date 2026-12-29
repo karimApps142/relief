@@ -10,6 +10,8 @@ and new features appear automatically:
 Run: uvicorn server:app --host 0.0.0.0 --port 8000
 (The legacy service.py and app_gradio.py still work during the migration.)
 """
+import functools
+import io
 import os
 import re
 import sys
@@ -19,6 +21,7 @@ import uuid
 import logging
 import threading
 from pathlib import Path
+from urllib.parse import quote
 
 
 def _safe_name(name):
@@ -31,6 +34,7 @@ def _safe_name(name):
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Body, Request
 from fastapi.responses import JSONResponse, FileResponse, Response, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.concurrency import run_in_threadpool
 
@@ -86,7 +90,11 @@ class _Tee:
         self._stream, self._sink = stream, sink
 
     def write(self, text):
-        n = self._stream.write(text) if self._stream else len(text)
+        try:
+            n = self._stream.write(text) if self._stream else len(text)
+        except UnicodeEncodeError:               # a console or log file in an old Windows code page
+            enc = getattr(self._stream, "encoding", None) or "ascii"
+            n = self._stream.write(text.encode(enc, "replace").decode(enc))
         self._sink(text)
         return n
 
@@ -334,6 +342,18 @@ def system():
     return system_info.system()
 
 
+def _job_inputs(job_dir):
+    """URLs of the pictures a job was made from: {"input": …, "input2": …}. Not stored in job.json,
+    so old jobs have them too."""
+    out = {}
+    for key in ("input", "input2"):
+        f = next((p for p in sorted(job_dir.glob(key + "_*"))
+                  if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp")), None)
+        if f is not None:
+            out[key] = f"/api/jobs/{job_dir.name}/{quote(f.name)}"
+    return out
+
+
 @app.get("/api/jobs")
 def list_jobs(limit: int = 24):
     """Recent generations (most recent first) for the history panel — read from the
@@ -347,7 +367,7 @@ def list_jobs(limit: int = 24):
             except Exception:
                 pass
     items.sort(key=lambda x: x[0], reverse=True)
-    return [r for _, r in items[:limit]]
+    return [{**r, **_job_inputs(OUT_ROOT / r.get("job", "?"))} for _, r in items[:limit]]
 
 
 def _free_relief_vram():
@@ -456,8 +476,8 @@ async def run_feature(fid: str, request: Request, file: UploadFile = File(None),
     _CURRENT = {"id": job, "feature": fid, "name": feat.name, "icon": feat.icon,
                 "engine": feat.engine, "started_at": time.time(),
                 "from": _client_label(request), "client_run": client_run[:64], "input": None}
-    print(f"[job] start {feat.name} ({fid}) · job {job} · from {_CURRENT['from']}", flush=True)
-    try:
+    try:                                         # everything after this line frees the box again
+        print(f"[job] start {feat.name} ({fid}) · job {job} · from {_CURRENT['from']}", flush=True)
         return await _run_job(feat, fid, job, raw, file, file2)
     finally:
         _CURRENT = None
@@ -606,14 +626,32 @@ async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: s
 # Explicit types: FileResponse guesses from Python's mimetypes, which on Windows reads the
 # registry and can map .svg to text/xml or nothing. An <img> then shows a blank SVG.
 _MEDIA_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
-                ".jpeg": "image/jpeg", ".webp": "image/webp", ".glb": "model/gltf-binary",
+                ".jpeg": "image/jpeg", ".webp": "image/webp", ".bmp": "image/bmp", ".glb": "model/gltf-binary",
                 ".stl": "model/stl", ".wav": "audio/wav", ".json": "application/json",
                 ".txt": "text/plain; charset=utf-8"}
 
 
+@functools.lru_cache(maxsize=256)
+def _small_picture(path: str, mtime_ns: int, width: int) -> bytes:
+    """A WebP at most `width` px on its long side (a 16-bit height map becomes 8-bit grey)."""
+    from PIL import Image, ImageOps
+    with Image.open(path) as im:
+        if im.mode.startswith("I") or im.mode == "F":
+            import numpy as np
+            im = Image.fromarray((np.asarray(im).astype("float32") / 257).clip(0, 255).astype("uint8"))
+        im = ImageOps.exif_transpose(im)
+        im.thumbnail((width, width))
+        if im.mode not in ("RGB", "RGBA", "L"):
+            im = im.convert("RGBA" if "transparency" in im.info else "RGB")
+        buf = io.BytesIO()
+        im.save(buf, "WEBP", quality=86)
+        return buf.getvalue()
+
+
 @app.get("/api/jobs/{job}/{name}")
-def get_artifact(job: str, name: str):
-    """A file of a job. X.tif / X.bmp are made on the fly from a stored 16-bit X.png."""
+def get_artifact(job: str, name: str, w: int = 0):
+    """A file of a job. X.tif / X.bmp are made on the fly from a stored 16-bit X.png;
+    ?w=160 gives a small WebP of a picture for the history strip."""
     if re.search(r"[/\\\\:\x00]", job + name) or len(name) > 200:      # no path parts, drives or network shares
         raise HTTPException(404, "artifact not found")
     root, path = OUT_ROOT.resolve(), (OUT_ROOT / job / name).resolve()
@@ -626,6 +664,11 @@ def get_artifact(job: str, name: str):
     if not ok(path):
         raise HTTPException(404, "artifact not found")
     headers = {"Cache-Control": "no-cache"}      # a re-tune rewrites the file under the same address
+    if 0 < w <= 1600 and ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp"):
+        try:
+            return Response(_small_picture(str(path), path.stat().st_mtime_ns, w), media_type="image/webp", headers=headers)
+        except Exception:
+            pass                                 # not a picture PIL can read: send the file itself
     if ext == ".svg":
         headers["Content-Security-Policy"] = "script-src 'none'"
     return FileResponse(str(path), media_type=_MEDIA_TYPES.get(ext), headers=headers)
@@ -636,4 +679,5 @@ def get_artifact(job: str, name: str):
 # /api/* routes above take precedence. In dev, run Vite separately (it proxies /api).
 _DIST = Path(__file__).parent / "web" / "dist"
 if _DIST.exists():
-    app.mount("/", StaticFiles(directory=str(_DIST), html=True), name="web")
+    # compressed: the 3D code is 0.6 MB, seconds over a remote link. Only the UI files, not /api.
+    app.mount("/", GZipMiddleware(StaticFiles(directory=str(_DIST), html=True), compresslevel=6), name="web")

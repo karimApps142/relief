@@ -62,7 +62,8 @@ export type RunRecord = {
   artifacts: Record<string, string>
   thumb: string | null
   meta: RunMeta
-  input?: string | null   // set on a job watched from another browser: its input image (for compare)
+  input?: string | null   // the picture it was made from (still on the box)
+  input2?: string | null
 }
 
 export type Progress = {
@@ -186,14 +187,16 @@ const j = async (r: Response) => {
   return r.json()
 }
 const get = (p: string) => fetch(p).then(j)
+// asked again and again: give up after 10 s, so a sleeping PC is noticed and the next try can start
+const poll = (p: string) => fetch(p, { signal: AbortSignal.timeout(10000) }).then(j)
 const post = (p: string) => fetch(p, { method: 'POST' }).then(j)
 const postJson = (p: string, body: unknown) =>
   fetch(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(j)
 
 export const getFeatures = (): Promise<FeatureSchema[]> => get('/api/features')
-export const getProgress = (): Promise<Progress> => get('/api/progress')
-export const getSystem = (): Promise<SystemInfo> => get('/api/system')
-export const getJobs = (): Promise<RunRecord[]> => get('/api/jobs')
+export const getProgress = (): Promise<Progress> => poll('/api/progress')
+export const getSystem = (): Promise<SystemInfo> => poll('/api/system')
+export const getJobs = (): Promise<RunRecord[]> => get('/api/jobs?limit=40')
 
 export const getModelsStatus = (): Promise<ModelsStatus> =>
   get('/api/models/status').catch(() => ({ installed: false }))

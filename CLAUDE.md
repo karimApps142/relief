@@ -30,7 +30,8 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 | TTS | `models_tts.py`, `features/text_to_speech.py` |
 | Vectorize (image → SVG, isolated venv) | `features/image_to_svg.py`, `features/_svg.py`, `svg_worker.py`, `svg/` |
 | Progress, VRAM telemetry | `relief_progress.py`, `system_info.py` |
-| UI shell and studio | `web/src/App.tsx`, `studio.tsx`, `Controls.tsx`, `Results.tsx` |
+| UI: frame, state, window, settings | `web/src/App.tsx`, `studio.tsx`, `Stage.tsx`, `Inspector.tsx` |
+| UI: names, groups, engine parts per tool | `web/src/tools.ts` |
 | Legacy API / Docker | `service.py`, `Dockerfile` |
 | Architecture details | `docs/ARCHITECTURE.md` |
 | Add/change a feature (checklist, templates) | `docs/FEATURE_PLAYBOOK.md` |
@@ -42,7 +43,7 @@ Local, GPU-backed bas-relief and image-AI studio. Input photo or mesh → 16-bit
 ## Critical rules
 - `web/dist` is committed because the GPU box only git-pulls and runs uvicorn. After any UI edit, run `npm run build` in `web/` and commit the rebuilt `dist`. Never hand-edit `dist`.
 - Before larger changes, read only the needed section of `docs/ARCHITECTURE.md` and prefer it over re-exploring the code.
-- Add features by registering a `Feature` in `features/__init__.py` and follow the checklist in `docs/FEATURE_PLAYBOOK.md` §1. No `server.py` route is needed (the `/api/features` routes are generic); add a `server._model_label` branch so meta shows the right model. A ComfyUI feature with its own models/nodes also needs `web/src/App.tsx` `comfyReady` and `panels.tsx` `ComfyWizard`, or it is gated on the Krea core. Add a route only in `server.py`, above the `_DIST` mount.
+- Add features by registering a `Feature` in `features/__init__.py` and follow the checklist in `docs/FEATURE_PLAYBOOK.md` §1. No `server.py` route is needed (the `/api/features` routes are generic); add a `server._model_label` branch so meta shows the right model. A ComfyUI feature with its own models/nodes also needs a `need` entry in `web/src/tools.ts`, or it is gated on the Krea core. Add a route only in `server.py`, above the `_DIST` mount.
 - Keep torch, `models` and `models_tts` imports inside `run()`: `features/__init__` imports every feature and the Mac has no torch.
 - Feature artifacts go flat in `out_dir` (URLs use the basename); return the main image under `image` or `heightmap`.
 - When you add a feature, route or UI hardcoding, or fix a listed bug, update the matching doc in `docs/` (see `docs/README.md`).

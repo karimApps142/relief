@@ -18,7 +18,7 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 
 | Path | Role |
 |---|---|
-| `server.py` | Main FastAPI app. All `/api/*` routes. Mounts `web/dist` last. |
+| `server.py` | Main FastAPI app. All `/api/*` routes. Mounts `web/dist` last (gzip for the UI files only, not `/api`). |
 | `service.py` | Legacy API (`/relief`, `/health`, `/models/*`). |
 | `app_gradio.py` | Legacy Gradio UI. Writes to literal `out/`. |
 | `pipeline.py` | `generate_relief` orchestrator, `ReliefParams`, depth cache. |
@@ -127,7 +127,7 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
   - `start()`/`ensure_running()` not under `_begin`; concurrent starts can orphan `_proc`. `_progress`/`_task` process-global: one job at a time.
   - Progress messages not filtered by prompt_id. `execution_interrupted` not handled (behaviour after `/interrupt` unverified).
   - Windows-only: `RASTERIZER_WHEEL` cp311 win_amd64; `_align_torchaudio` uses cu121 index; start error hardcodes `F:\ComfyUI\comfy.log`.
-  - Clarity presets only in `web/src/Controls.tsx` (`CLARITY_PRESETS`); server defaults (0.35/0.6/6/more_details) equal UI "Balanced". Server ignores `preset`.
+  - Clarity presets only in `web/src/estimate.ts` (`CLARITY_PRESETS`); server defaults (0.35/0.6/6/more_details) equal UI "Balanced". Server ignores `preset`.
   - `room_mockup._cutout_design` calls `remove_background(img)` with no model (BiRefNet).
   - `image_edit`, `apply_texture`, `room_mockup`, `relief_ai` (twice) and `portrait` call `client.free()`, unloading ComfyUI models.
   - `_newest_output_on_disk` works only when ComfyUI is on the same box.
@@ -165,17 +165,16 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 
 ### 4.10 Web UI
 - **Stack:** Vite + React 18 + TS, `strict: false`. `vite build` does **not** typecheck. No tests or lint.
-- **Files:** `App.tsx` (rail, header, `section`, `comfyReady` gate), `studio.tsx` (`useStudio`: state, polling, run state machine), `Controls.tsx` (schema-driven `ParamField`, `LoraField`, Clarity presets), `Results.tsx` (cards, before/after), `Chat.tsx` + `useChat.ts` (threads, `streamChat`), `api.ts` (types, fetch wrappers), `panels.tsx` (`ComfyWizard`, `SystemPanel`), `ds.tsx`, `markdown.tsx` (no raw HTML), `index.css` (`--hf-*`, light only).
+- **Files:** `App.tsx` (menu, drop/paste), `studio.tsx` (`useStudio`: state, polling, runs, live tuning), `tools.ts` (names, groups, engine parts per tool), `Stage.tsx` (window, views, files, history), `Inspector.tsx` (settings, main button), `Setup.tsx`, `System.tsx`, `ReliefViewer.tsx`/`ModelViewer.tsx` (three.js), `Chat.tsx` + `useChat.ts`, `api.ts`, `ui.tsx`, `index.css`. Details: FRONTEND.md.
 - **Dev vs prod:** `npm run dev` on :5173 proxies `/api` to `RELIEF_API` or `http://localhost:8000`. Prod: `server.py` mounts `web/dist` at `/` if present at import.
 - **localStorage:** `relief.chat.threads.v1` (max 40), `relief.chat.settings.v1`, `relief.clarity.secPerPixelStep`.
 - **Gotchas:**
   - Any `src/` change needs `npm run build` and committing `dist/`. Nothing enforces it.
-  - Tailwind/PostCSS configured but unused.
-  - Feature logic hardcoded by id in `App.tsx` `comfyReady` and `panels.tsx` `ComfyWizard` (duplicate node/model map), `Results.tsx` (`compareArt`), `Controls.tsx` (Clarity, img2img `style_ref`, relief size, voice). `clarityRuns` mirrors `features/clarity._estimate_runs` (backend **unverified**).
+  - Tailwind/PostCSS configured but unused. Styling is `index.css`.
+  - Per-tool UI facts live in `tools.ts`; a few by-id branches in `Inspector.tsx` and `Stage.tsx`. `estimate.ts` mirrors `features/clarity._estimate_runs` (backend **unverified**).
   - `getModelsStatus` returns `{installed:false}` on error, so "Lite mode" shows when API is down.
-  - `useStudio` polls 400 ms progress (while running) and 2.8 s status (always, including in Chat). Jobs are not polled. Cancel aborts the fetch and calls `comfyInterrupt`; local jobs keep running server-side.
+  - `useStudio` polls progress every 400 ms (running) or 1 s, status every 2.8 s (also in Chat). Stop aborts the fetch and calls `comfyInterrupt` and `cancelRun`; local jobs without a cancel hook keep running server-side.
   - Full list of hardcoded feature ids: FRONTEND.md §5.
-  - `<model-viewer>` loaded unpinned from unpkg; GLB previews fail offline. `LiteBanner` hardcodes "2.3 GB".
 
 ## 5. HTTP API
 
@@ -189,8 +188,8 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
 | POST | `/api/relief/retune` | Form `job, params, final`. Live re-tune of a relief job in mode `clay` or `photo_relief` (id `[0-9a-f]{6,32}`, needs `job.json` feature relief + an `input_*` image). 409 while another job runs or a retune is in flight. final=0 → `{artifacts:{shaded, relief3d}}`; final=1 → updated record (also written to `job.json`, `meta.params` merged). URLs carry `?v=` for cache busting. |
 | POST | `/api/cancel` | `cancel_run`; `relief_progress.cancel()` (runs registered hooks, e.g. Vectorize kills its worker) |
 | GET | `/api/system` | `system` |
-| GET | `/api/jobs?limit=24` | `list_jobs` |
-| GET | `/api/jobs/{job}/{name}` | `get_artifact` |
+| GET | `/api/jobs?limit=24` | `list_jobs`; records carry `input`/`input2` (URLs of the uploaded pictures) |
+| GET | `/api/jobs/{job}/{name}` | `get_artifact`; `?w=1..1600` gives a small WebP of a picture |
 | GET | `/api/models/status` | `models_status` |
 | POST | `/api/models/download` | `models_download` |
 | GET | `/api/comfy/status` | `comfy_status` |
@@ -295,7 +294,7 @@ Backend: **geo** CPU/numpy · **local** in-process torch/CPU models · **comfy**
 2. `features/__init__.py`: import and `register(NewFeature())`.
 3. ComfyUI: use `_comfy.ComfyUIClient`, unique node ids; add a `server._model_label` branch.
 4. New weights: add `(repo, path, subdir)` to a `comfy_manager` `*_MODELS` dict, merge into `_download` `all_models`, add `status()` key. New node: `_install` clone + `_nodes_status` flag.
-5. Comfy feature with own models/nodes: `web/src/App.tsx` `comfyReady`, `panels.tsx` `ComfyWizard`, `api.ts` `ComfyStatus`; rebuild `dist`.
+5. Comfy feature with own models/nodes: `web/src/tools.ts` `need`, `api.ts` `ComfyStatus`; rebuild `dist`.
 
 **Add a relief parameter:** field in `ReliefParams` (`pipeline.py`) → use in `_generate_relief` / `tiled_relief_heightmap` → `ParamSpec` in `features/relief.py` (run filters to `ReliefParams` fields) → test.
 
@@ -303,7 +302,7 @@ Backend: **geo** CPU/numpy · **local** in-process torch/CPU models · **comfy**
 
 **Add an API route:** in `server.py` above `_DIST` mount. Client wrapper in `web/src/api.ts`. Rebuild and commit `dist`.
 
-**Change the UI:** edit `web/src/`, then `cd web && npm run build`, commit `web/dist/` with source. New `control` type: union in `api.ts`, branch in `Controls.tsx` `ParamField`, component in `ds.tsx`.
+**Change the UI:** edit `web/src/`, then `cd web && npm run build`, commit `web/dist/` with source. New `control` type: union in `api.ts`, branch in `Inspector.tsx` `ParamRow`, component in `ui.tsx`.
 
 ## 11. Stale docs (verify before trusting)
 
@@ -311,7 +310,7 @@ Backend: **geo** CPU/numpy · **local** in-process torch/CPU models · **comfy**
 - `docs/REMOTE_ACCESS_AND_DOCKER.md`: quick start runs Gradio :7860; box runs `start.bat` :8000. `gr.mount_gradio_app` not implemented.
 - `docs/WINDOWS_SETUP.md`: tuning table lists `compress_beta`, `flip_y`, `detail_gain` (not `ReliefParams` fields); `normals=marigold` legacy.
 - `docs/UI_UX_DATA_SPEC.md`: says 4 features (17 exist); says `/api/jobs` must be built (exists); omits llm, loras, system, progress routes.
-- `docs/TEXT2IMG_KREA_PLAN.md`: `ComfyUIClient` location wrong; names `ComfyGate.tsx`, `FeaturePanel.tsx` (gate is inline in `App.tsx`).
+- `docs/TEXT2IMG_KREA_PLAN.md`: `ComfyUIClient` location wrong; names `ComfyGate.tsx`, `FeaturePanel.tsx` (now `web/src/Setup.tsx`).
 - `docs/cnc-bas-relief-build-plan.md`, `docs/parts/*`, `appendix-comfyui-prototype.md`: obsolete code; parts 03–05 predate tiled engine; progress tracker outdated. Rationale only.
 - `docs/RELIEF_QUALITY_RESEARCH.md`: mostly current.
 - `.claude/settings.json` references `system_info.snapshot` (does not exist).

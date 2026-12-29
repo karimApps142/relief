@@ -1,261 +1,286 @@
-// useStudio — all app state wired to real endpoints: feature schemas, per-feature param
-// values + image, the run state machine (submit → live progress → result/error), and
-// background polling for comfy/models/system/jobs. No simulated data.
+// useStudio: all app state, wired to the real endpoints. Each tool keeps its own picture,
+// settings and last result, so changing tools loses nothing. One run at a time (one GPU).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   FeatureSchema, RunRecord, Progress, SystemInfo, ModelsStatus, ComfyStatus,
   getFeatures, getProgress, getSystem, getJobs, getModelsStatus, modelsDownload, cancelRun,
   getComfyStatus, comfyInstall, comfyDownload, comfyStart, comfyRestart, comfyInterrupt,
-  comfyInstallKrea2Edit,
-  runFeature, fmtDur, retuneRelief, BusyError,
+  comfyInstallKrea2Edit, runFeature, fmtDur, retuneRelief, BusyError,
 } from './api'
+import { toolName, toolOf } from './tools'
 
-export type RunState = 'idle' | 'submitting' | 'running' | 'result' | 'error'
-export type Toast = { id: number; tone: string; msg: string }
+export type RunState = 'idle' | 'submitting' | 'running'
+export type Toast = { id: number; tone: 'success' | 'info' | 'danger'; msg: string; action?: { label: string; run: () => void } }
+export type Upload = { file: File | null; url: string; name: string }   // url without a file: a picture that is still on the box
 
-function defaultsFor(f: FeatureSchema): Record<string, any> {
-  const o: Record<string, any> = {}
-  for (const p of f.params) o[p.name] = p.default
-  return o
-}
+const defaultsFor = (f: FeatureSchema) => Object.fromEntries(f.params.map((p) => [p.name, p.default])) as Record<string, any>
+const fromHash = () => decodeURIComponent(window.location.hash.slice(1))
+const free = (u?: Upload | null) => { if (u?.file && u.url) URL.revokeObjectURL(u.url) }
+
+// Settings that change a finished relief in place, and the ones that only change its files.
+export const LIVE = ['clay_mix', 'clay_detail', 'clay_profile', 'clay_smooth', 'clay_pit', 'clay_curve',
+  'flat_areas', 'groove', 'clay_base', 'low_relief', 'photo_detail',
+  'ft_brightness', 'ft_contrast', 'ft_intensity', 'ft_highlights', 'ft_shadows', 'ft_midtones', 'carve_side']
+export const LIVE_FILES = [...LIVE, 'relief_depth_mm', 'pixel_mm', 'out_size', 'stl_full', 'make_solid']
+const keyOf = (v: Record<string, any>, keys: string[]) => JSON.stringify(keys.map((k) => v?.[k]))
+export const isLive = (rec?: RunRecord | null) => !!rec && rec.feature === 'relief' && ['clay', 'photo_relief'].includes(rec.meta?.params?.mode)
 
 export function useStudio() {
   const [features, setFeatures] = useState<FeatureSchema[]>([])
   const [activeId, setActiveId] = useState('')
   const [values, setValues] = useState<Record<string, Record<string, any>>>({})
-  const [files, setFiles] = useState<Record<string, File | null>>({})
-  const [previews, setPreviews] = useState<Record<string, string>>({})
-  const [files2, setFiles2] = useState<Record<string, File | null>>({})   // optional 2nd image (e.g. Room Mockup design)
-  const [previews2, setPreviews2] = useState<Record<string, string>>({})
-  const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [historyOpen, setHistoryOpen] = useState(false)
-  const [filesOld, setFilesOld] = useState(false)      // a slider change is not in the download files yet
-  const [sysOpen, setSysOpen] = useState(false)
+  const [inputs, setInputs] = useState<Record<string, Upload | null>>({})
+  const [inputs2, setInputs2] = useState<Record<string, Upload | null>>({})     // second picture (Room mockup, Try a material)
+  const [records, setRecords] = useState<Record<string, RunRecord | null>>({})
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [systemOpen, setSystemOpen] = useState(false)
 
   const [runState, setRunState] = useState<RunState>('idle')
-  const [record, setRecord] = useState<RunRecord | null>(null)
-  const [error, setError] = useState('')
+  const [runId, setRunId] = useState('')                       // the tool that runs
   const [progress, setProgress] = useState<Progress | null>(null)
   const [elapsed, setElapsed] = useState(0)
-  const [live, setLive] = useState<Progress | null>(null)   // what the box runs now, polled while idle
+  const [live, setLive] = useState<Progress | null>(null)      // what the box runs now, polled while idle
+  const [watchId, setWatchId] = useState('')                   // job of another browser opened with "Watch"
 
   const [comfy, setComfy] = useState<ComfyStatus | null>(null)
   const [models, setModels] = useState<ModelsStatus | null>(null)
   const [system, setSystem] = useState<SystemInfo | null>(null)
+  const [offline, setOffline] = useState(false)
   const [jobs, setJobs] = useState<RunRecord[]>([])
   const [toasts, setToasts] = useState<Toast[]>([])
-  const [bootErr, setBootErr] = useState('')
 
-  const tid = useRef(0)
-  const abortRef = useRef<AbortController | null>(null)
+  const latest = useRef({ values, inputs, inputs2, records, activeId, features })
+  latest.current = { values, inputs, inputs2, records, activeId, features }
+  const abort = useRef<AbortController | null>(null)
   const t0 = useRef(0)
-  const runId = useRef(0)   // invalidates a superseded/cancelled in-flight run
-  const myRun = useRef('')  // token sent with our run, so the live view can tell it's ours
+  const token = useRef(0)              // makes the answer of a cancelled run worthless
+  const myRun = useRef('')             // sent with our run, so the live view can tell it is ours
+  const toastId = useRef(0)
 
-  const addToast = useCallback((tone: string, msg: string) => {
-    const id = ++tid.current
-    setToasts((t) => [...t, { id, tone, msg }])
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4600)
-  }, [])
+  const dropToast = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), [])
+  const addToast = useCallback((tone: Toast['tone'], msg: string, action?: Toast['action']) => {
+    const id = ++toastId.current
+    setToasts((t) => [...t.slice(-2), { id, tone, msg, action }])
+    setTimeout(() => dropToast(id), action ? 9000 : 4600)
+  }, [dropToast])
 
-  // ---- bootstrap: feature schemas ----
+  // ---- start and background status ----
+  const refreshJobs = useCallback(() => getJobs().then((j) => { setJobs(j); return j }).catch(() => [] as RunRecord[]), [])
+  const refreshComfy = useCallback(() => { getComfyStatus().then(setComfy).catch(() => {}) }, [])
+  const refreshSystem = useCallback(() => getSystem().then(setSystem), [])
+  const loadFeatures = useCallback(() => getFeatures().then((fs) => {
+    setFeatures(fs)
+    setValues((v) => (Object.keys(v).length ? v : Object.fromEntries(fs.map((f) => [f.id, defaultsFor(f)]))))
+    setActiveId((a) => {
+      const h = a || fromHash()
+      return h === 'chat' || fs.some((f) => f.id === h) ? h : fs[0]?.id || ''
+    })
+  }), [])
+
   useEffect(() => {
-    getFeatures().then((fs) => {
-      setFeatures(fs)
-      setActiveId((a) => a || fs[0]?.id || '')
-      const v: Record<string, Record<string, any>> = {}
-      fs.forEach((f) => { v[f.id] = defaultsFor(f) })
-      setValues(v)
-    }).catch((e) => setBootErr(e.message))
-    refreshJobs()
+    let fails = 0, alive = true
+    let waiting = false                    // on a slow link, do not send the next round before the last one is back
+    const tick = () => {
+      if (waiting) return
+      waiting = true
+      getModelsStatus().then((m) => alive && setModels(m)); refreshComfy()
+      refreshSystem().then(() => {
+        if (!alive) return
+        if (fails > 1 || !latest.current.features.length) { loadFeatures().catch(() => {}); refreshJobs() }     // first load, or the box came back
+        fails = 0; setOffline(false)
+      }).catch(() => { if (++fails > 1 && alive) setOffline(true) }).finally(() => { waiting = false })
+    }
+    tick()
+    const t = setInterval(tick, 2800)
+    return () => { alive = false; clearInterval(t) }
+  }, [loadFeatures, refreshComfy, refreshJobs, refreshSystem])
+
+  // the tool is in the address, so reload and the Back button work
+  useEffect(() => { if (activeId && fromHash() !== activeId) window.history.pushState(null, '', `#${activeId}`) }, [activeId])
+  useEffect(() => {
+    const go = () => { const h = fromHash(); if (h === 'chat' || latest.current.features.some((f) => f.id === h)) setActiveId(h) }
+    window.addEventListener('popstate', go)
+    return () => window.removeEventListener('popstate', go)
   }, [])
 
   const active = features.find((f) => f.id === activeId) || null
+  const record = records[activeId] || null
+  const error = errors[activeId] || ''
+  const running = runState !== 'idle'
+  const runningHere = running && runId === activeId
 
-  // ---- background polling ----
-  const refreshComfy = useCallback(() => { getComfyStatus().then(setComfy).catch(() => {}) }, [])
-  const refreshModels = useCallback(() => { getModelsStatus().then(setModels).catch(() => {}) }, [])
-  const refreshSystem = useCallback(() => { getSystem().then(setSystem).catch(() => {}) }, [])
-  const refreshJobs = useCallback(() => { getJobs().then(setJobs).catch(() => {}) }, [])
-
-  // one cheap poll loop for engine/models/system (stable deps → no interval churn)
-  useEffect(() => {
-    const tick = () => { refreshComfy(); refreshModels(); refreshSystem() }
-    tick()
-    const t = setInterval(tick, 2800)
-    return () => clearInterval(t)
-  }, [refreshComfy, refreshModels, refreshSystem])
-
-  // ---- run flow ----
-  const running = runState === 'submitting' || runState === 'running'
-
-  // ---- live view: the job the box is running for another browser ----
+  // ---- the box's current job, when another browser started it ----
   const liveJob = live?.job || null
   const watching = !running && !!liveJob && liveJob.client_run !== myRun.current
-  const view = useRef({ runState, record })
-  view.current = { runState, record }
-  const watchedJob = useRef<NonNullable<Progress['job']> | null>(null)
+  const watchHere = watching && liveJob?.feature === activeId && (watchId === liveJob.id || (!record && !error && !inputs[activeId]))
+  const wasHere = useRef(false)
+  const watched = useRef<NonNullable<Progress['job']> | null>(null)
 
   useEffect(() => {
     if (running) return
     let alive = true
-    const tick = () => getProgress().then((p) => { if (alive) setLive(p) }).catch(() => {})
+    let waiting = false
+    const tick = () => {
+      if (waiting) return
+      waiting = true
+      getProgress().then((p) => { if (alive) setLive(p) }).catch(() => {}).finally(() => { waiting = false })
+    }
     tick()
     const t = setInterval(tick, 1000)
     return () => { alive = false; clearInterval(t) }
   }, [running])
 
-  // when a watched job ends: open its result if nothing of ours is on screen, else say so
-  useEffect(() => {
-    const prev = watchedJob.current
-    watchedJob.current = watching ? liveJob : null
-    if (!prev || (watching && liveJob?.id === prev.id)) return
-    getJobs().then((js) => {
-      setJobs(js); refreshSystem()
-      const rec = js.find((r) => r.job === prev.id)
-      if (!rec) { addToast('info', `${prev.name} stopped on the box (failed or cancelled).`); return }
-      if (view.current.runState === 'idle' && !view.current.record) {
-        // its settings, not ours: otherwise the live re-tune below rebuilds its files with our sliders
-        setValues((s) => ({ ...s, [rec.feature]: { ...s[rec.feature], ...rec.meta.params } }))
-        setActiveId(rec.feature); setRecord({ ...rec, input: prev.input }); setRunState('result')
-        addToast('success', `${prev.name} finished on the box · ${fmtDur(rec.meta.duration_s)}`)
-      } else {
-        addToast('success', `${prev.name} finished on the box. It's in History.`)
-      }
-    }).catch(() => {})
-  }, [watching, liveJob?.id])
+  const openJob = useCallback((rec: RunRecord) => {
+    const f = rec.feature
+    setErrors((s) => ({ ...s, [f]: '' }))
+    if (rec.meta?.params) setValues((s) => ({ ...s, [f]: { ...s[f], ...rec.meta.params } }))
+    const back = (url?: string | null): Upload | null => (url ? { file: null, url, name: decodeURIComponent(url.split('/').pop() || '').replace(/^input2?_/, '') } : null)
+    setInputs((s) => { free(s[f]); return { ...s, [f]: back(rec.input) } })          // the picture this job was made from
+    setInputs2((s) => { free(s[f]); return { ...s, [f]: back(rec.input2) } })
+    setRecords((s) => ({ ...s, [f]: rec }))
+    setActiveId(f); setWatchId('')
+  }, [])
 
-  const watch = useCallback(() => { setRecord(null); setError(''); setRunState('idle') }, [])
-  const watchCancel = useCallback(() => {
+  // a watched job ended: open it if its tool was showing it, otherwise offer it
+  useEffect(() => {
+    const prev = watched.current, here = wasHere.current
+    watched.current = watching ? liveJob : null
+    wasHere.current = watchHere
+    if (!prev || (watching && liveJob?.id === prev.id)) return
+    refreshJobs().then((js) => {
+      const rec = js.find((r) => r.job === prev.id), name = toolName(prev.feature, prev.name)
+      if (!rec) { addToast('info', `${name} stopped before it was finished.`); return }
+      if (here) openJob({ ...rec, input: rec.input ?? prev.input })
+      else addToast('success', `${toolOf({ id: rec.feature, name: rec.name }).done}.`, { label: 'Open', run: () => openJob(rec) })
+    })
+  }, [watching, watchHere, liveJob?.id, refreshJobs, addToast, openJob])
+
+  const watch = useCallback(() => { if (liveJob) { setWatchId(liveJob.id); setActiveId(liveJob.feature) } }, [liveJob])
+  const watchStop = useCallback(() => {
     if (!liveJob) return
-    const who = liveJob.from === 'the box' ? 'at the box' : `from ${liveJob.from}`
-    if (!window.confirm(`Stop ${liveJob.name}? It was started ${who}.`)) return
+    const name = toolName(liveJob.feature, liveJob.name)
+    if (!window.confirm(`Stop “${name}”? It was started ${liveJob.from === 'the box' ? 'on the GPU PC' : `from ${liveJob.from}`}.`)) return
     cancelRun().catch(() => {}); comfyInterrupt().catch(() => {})
-    addToast('info', `Stopping ${liveJob.name}…`)
+    addToast('info', `Stopping ${name}…`)
   }, [liveJob, addToast])
 
+  // ---- run ----
   useEffect(() => {
     if (!running) return
     let alive = true
-    const tick = async () => {
-      try {
-        const p = await getProgress()
-        if (!alive) return
-        setProgress(p)
-        if (p.active) setRunState((s) => (s === 'submitting' ? 'running' : s))
-      } catch { /* ignore */ }
-    }
+    const tick = () => getProgress().then((p) => {
+      if (!alive) return
+      setProgress(p)
+      if (p.active) setRunState((s) => (s === 'submitting' ? 'running' : s))
+    }).catch(() => {})
     tick()
     const tp = setInterval(tick, 400)
-    const te = setInterval(() => setElapsed((performance.now() - t0.current) / 1000), 100)
+    const te = setInterval(() => setElapsed((performance.now() - t0.current) / 1000), 200)
     return () => { alive = false; clearInterval(tp); clearInterval(te) }
   }, [running])
 
+  const asFile = async (u: Upload | null | undefined): Promise<File | null> => {
+    if (!u) return null
+    if (u.file) return u.file
+    const r = await fetch(u.url)
+    if (!r.ok) throw new Error('The original picture is no longer on the GPU PC. Choose it again.')
+    const b = await r.blob()
+    return new File([b], u.name, { type: b.type })
+  }
+
   const generate = useCallback(async () => {
-    const f = active
+    const now = latest.current, id = now.activeId, f = now.features.find((x) => x.id === id)
     if (!f || running) return
-    if (f.needs_image && !files[f.id]) return
-    if (f.needs_image2 && !files2[f.id]) return
-    const myId = ++runId.current
+    const mine = ++token.current, keep = now.records[id] || null
     myRun.current = Math.random().toString(36).slice(2) + Date.now().toString(36)
     t0.current = performance.now()
-    setError(''); setRecord(null); setProgress(null); setElapsed(0); setRunState('submitting')
-    // fallback so fast jobs (no progress.active tick) still flip to 'running'
-    setTimeout(() => { if (runId.current === myId) setRunState((s) => (s === 'submitting' ? 'running' : s)) }, 700)
-    const ac = new AbortController(); abortRef.current = ac
+    setErrors((s) => ({ ...s, [id]: '' })); setProgress(null); setElapsed(0); setRunId(id); setRunState('submitting')
+    setRecords((s) => ({ ...s, [id]: null }))
+    setTimeout(() => { if (token.current === mine) setRunState((s) => (s === 'submitting' ? 'running' : s)) }, 700)   // fast jobs never report progress
+    const ac = new AbortController(); abort.current = ac
+    kept.current = { id, rec: keep }
+    const t = toolOf(f)
     try {
-      const rec = await runFeature(f.id, files[f.id] || null, values[f.id] || {}, ac.signal, files2[f.id] || null, myRun.current)
-      if (runId.current !== myId) return        // cancelled/superseded → drop this result
-      setRecord(rec); setRunState('result')
-      addToast('success', `${f.name} complete · ${fmtDur(rec.meta.duration_s)}`)
-      refreshJobs(); refreshSystem()
+      const rec = await runFeature(id, await asFile(now.inputs[id]), now.values[id] || {}, ac.signal, await asFile(now.inputs2[id]), myRun.current)
+      if (token.current !== mine) return
+      setRecords((s) => ({ ...s, [id]: rec })); setRunState('idle')
+      const elsewhere = latest.current.activeId !== id
+      addToast('success', `${t.done} in ${fmtDur(rec.meta.duration_s)}`, elsewhere ? { label: 'Open', run: () => setActiveId(id) } : undefined)
     } catch (e: any) {
-      if (runId.current !== myId) return         // cancelled → ignore (cancel already reset)
-      setError(e.message || String(e)); setRunState('error'); addToast('danger', `${f.name} failed`)
+      if (token.current !== mine) return
+      setErrors((s) => ({ ...s, [id]: e.message || String(e) })); setRecords((s) => ({ ...s, [id]: keep })); setRunState('idle')
+      if (latest.current.activeId !== id) addToast('danger', `${t.name} did not work.`, { label: 'Open', run: () => setActiveId(id) })
     }
-  }, [active, running, files, files2, values, addToast, refreshJobs, refreshSystem])
+    refreshJobs(); refreshSystem().catch(() => {})
+  }, [running, addToast, refreshJobs, refreshSystem])
+  const kept = useRef<{ id: string; rec: RunRecord | null }>({ id: '', rec: null })
 
   const cancel = useCallback(() => {
-    runId.current++                              // invalidate the in-flight run
-    abortRef.current?.abort()
-    comfyInterrupt().catch(() => {})             // stop the GPU work if it's a ComfyUI job
-    cancelRun().catch(() => {})                  // stop local GPU work (Vectorize worker)
-    setRunState('idle'); setError(''); setProgress(null)
-    addToast('info', 'Run cancelled.')
-  }, [addToast])
+    token.current++
+    abort.current?.abort()
+    comfyInterrupt().catch(() => {}); cancelRun().catch(() => {})
+    const { id, rec } = kept.current
+    setRecords((s) => ({ ...s, [id]: rec }))                    // the result from before is back
+    setRunState('idle'); setProgress(null)
+  }, [])
 
-  // ---- actions ----
-  const selectFeature = useCallback((id: string) => {
-    if (id === activeId) return
-    setActiveId(id); setAdvancedOpen(false); setRunState('idle'); setRecord(null); setError(''); setProgress(null)
-  }, [activeId])
-
+  // ---- choices ----
+  const select = useCallback((id: string) => { setActiveId(id); setWatchId('') }, [])
   const setVal = useCallback((name: string, v: any) => {
-    setValues((s) => ({ ...s, [activeId]: { ...s[activeId], [name]: v } }))
-  }, [activeId])
+    const id = latest.current.activeId
+    setValues((s) => ({ ...s, [id]: { ...s[id], [name]: v } }))
+  }, [])
+  const putFile = useCallback((id: string, file: File, second = false) => {
+    const u: Upload = { file, url: URL.createObjectURL(file), name: file.name };
+    (second ? setInputs2 : setInputs)((s) => { free(s[id]); return { ...s, [id]: u } })
+    setRecords((s) => ({ ...s, [id]: null })); setErrors((s) => ({ ...s, [id]: '' }))      // the old result stays in Recent
+  }, [])
+  const upload = useCallback((file: File, second = false) => putFile(latest.current.activeId, file, second), [putFile])
+  const dismissError = useCallback(() => setErrors((s) => ({ ...s, [latest.current.activeId]: '' })), [])
 
-  const onUpload = useCallback((file: File) => {
-    setFiles((s) => ({ ...s, [activeId]: file }))
-    setPreviews((s) => {
-      if (s[activeId]) URL.revokeObjectURL(s[activeId])   // free the prior preview
-      return { ...s, [activeId]: URL.createObjectURL(file) }
-    })
-  }, [activeId])
-
-  const onUpload2 = useCallback((file: File) => {          // the second image (design in Room Mockup)
-    setFiles2((s) => ({ ...s, [activeId]: file }))
-    setPreviews2((s) => {
-      if (s[activeId]) URL.revokeObjectURL(s[activeId])
-      return { ...s, [activeId]: URL.createObjectURL(file) }
-    })
-  }, [activeId])
+  /** Take a result picture into another tool. */
+  const sendTo = useCallback(async (id: string, url: string) => {
+    try {
+      const f = await asFile({ file: null, url, name: decodeURIComponent(url.split('?')[0].split('/').pop() || 'picture.png') })
+      if (f) { putFile(id, f, !!toolOf({ id, name: '' }).second); setActiveId(id) }
+    } catch { addToast('danger', 'Could not load that picture from the GPU PC.') }
+  }, [putFile, addToast])
 
   const downloadWeights = useCallback(() => {
-    modelsDownload().then(() => { refreshModels(); addToast('info', 'Downloading depth weights…') }).catch(() => {})
-  }, [refreshModels, addToast])
-
+    modelsDownload().then(() => addToast('info', 'Downloading the depth models…')).catch((e) => addToast('danger', `Download did not start: ${e.message}`))
+  }, [addToast])
   const doComfy = useCallback((which: 'install' | 'download' | 'start' | 'restart' | 'krea2edit') => {
-    const fn = which === 'install' ? comfyInstall : which === 'download' ? comfyDownload
-      : which === 'restart' ? comfyRestart : which === 'krea2edit' ? comfyInstallKrea2Edit : comfyStart
-    fn().then(refreshComfy).catch(() => {})
-  }, [refreshComfy])
+    const fn = { install: comfyInstall, download: comfyDownload, restart: comfyRestart, krea2edit: comfyInstallKrea2Edit, start: comfyStart }[which]
+    fn().then(refreshComfy).catch((e) => addToast('danger', `That did not work: ${e.message}`))
+  }, [refreshComfy, addToast])
 
-  // ---- live re-tune (relief, Clay mode): slider changes re-render the result in place ----
-  // Live keys re-render a quick shaded preview (~0.3 s); ~0.9 s after the last change the
-  // full heightmap + STL are rebuilt so downloads always match the sliders.
+  // ---- live tuning of a finished relief ----
+  // A change in LIVE redraws the 3D view at once (~0.3 s); 0.9 s after the last change the
+  // files are rebuilt, so downloads always match the sliders.
   const [tuning, setTuning] = useState(false)
-  const valuesRef = useRef(values)
-  valuesRef.current = values
-  const tune = useRef({ job: '', live: '', final: '', busy: false, pendLive: false, pendFinal: false,
-    tLive: 0 as any, tFinal: 0 as any })
-  const CLAY_LIVE = ['clay_mix', 'clay_detail', 'clay_profile', 'clay_smooth', 'clay_pit', 'clay_curve',
-    'flat_areas', 'groove', 'clay_base', 'low_relief', 'photo_detail',
-    'ft_brightness', 'ft_contrast', 'ft_intensity', 'ft_highlights', 'ft_shadows', 'ft_midtones', 'carve_side']
-  const CLAY_FINAL = [...CLAY_LIVE, 'relief_depth_mm', 'pixel_mm', 'out_size', 'stl_full', 'make_solid']
-  const keyOf = (v: Record<string, any>, keys: string[]) => JSON.stringify(keys.map((k) => v?.[k]))
+  const [filesOld, setFilesOld] = useState(false)
+  const tune = useRef({ job: '', live: '', final: '', busy: false, pendLive: false, pendFinal: false, tLive: 0 as any, tFinal: 0 as any })
 
   const sendTune = useCallback(async (final: boolean) => {
     const t = tune.current
     if (t.busy) { if (final) t.pendFinal = true; else t.pendLive = true; return }
-    const job = t.job
-    const v = { ...(valuesRef.current['relief'] || {}) }
-    if (keyOf(v, final ? CLAY_FINAL : CLAY_LIVE) === (final ? t.final : t.live)) return       // already done
+    const job = t.job, v = { ...(latest.current.values.relief || {}) }
+    if (!job || keyOf(v, final ? LIVE_FILES : LIVE) === (final ? t.final : t.live)) return
     t.busy = true; setTuning(true)
     let retry = false
+    const patch = (fn: (r: RunRecord) => RunRecord) => setRecords((s) => (s.relief?.job === job ? { ...s, relief: fn(s.relief) } : s))
     try {
       const r = await retuneRelief(job, v, final)
       if (tune.current.job !== job) return
+      t.live = keyOf(v, LIVE)
       if (final) {
-        t.final = keyOf(v, CLAY_FINAL); t.live = keyOf(v, CLAY_LIVE)
-        setRecord((rec) => (rec && rec.job === job ? { ...rec, ...r, input: rec.input } as RunRecord : rec))
+        t.final = keyOf(v, LIVE_FILES)
+        patch((rec) => ({ ...rec, ...r, input: rec.input } as RunRecord))
         refreshJobs()
-      } else {
-        t.live = keyOf(v, CLAY_LIVE)
-        setRecord((rec) => (rec && rec.job === job ? { ...rec, artifacts: { ...rec.artifacts, ...r.artifacts } } : rec))
-      }
+      } else patch((rec) => ({ ...rec, artifacts: { ...rec.artifacts, ...r.artifacts } }))
     } catch (e: any) {
       if (e instanceof BusyError) retry = true
-      else { addToast('danger', `Live update failed: ${e.message || e}`); if (final) setFilesOld(false) }
+      else { addToast('danger', `The change could not be applied: ${e.message || e}`); if (final) setFilesOld(false) }
     } finally {
       t.busy = false
       if (retry) { if (final) t.pendFinal = true; else t.pendLive = true; setTimeout(() => sendTune(final), 1000) }
@@ -265,39 +290,26 @@ export function useStudio() {
     }
   }, [addToast, refreshJobs])
 
+  const relief = records.relief
   useEffect(() => {
-    const t = tune.current
-    const v = values['relief']
-    const rec = record
-    const ok = activeId === 'relief' && runState === 'result' && !!rec && rec.feature === 'relief'
-      && ['clay', 'photo_relief'].includes(rec.meta?.params?.mode)
-    if (!ok || !rec) { t.job = ''; setFilesOld(false); return }
-    if (t.job !== rec.job) {               // a new result: its own settings are the baseline
-      const base = { ...v, ...rec.meta.params }
-      t.job = rec.job; t.live = keyOf(base, CLAY_LIVE); t.final = keyOf(base, CLAY_FINAL)
+    const t = tune.current, v = values.relief
+    if (!relief || !isLive(relief)) { t.job = ''; setFilesOld(false); return }
+    if (t.job !== relief.job) {                 // a new result: its own settings are the starting point
+      const base = { ...v, ...relief.meta.params }
+      t.job = relief.job; t.live = keyOf(base, LIVE); t.final = keyOf(base, LIVE_FILES)
       t.pendLive = t.pendFinal = false
     }
-    const liveChanged = keyOf(v, CLAY_LIVE) !== t.live
-    const finalChanged = keyOf(v, CLAY_FINAL) !== t.final
-    setFilesOld(finalChanged)
-    if (liveChanged) { clearTimeout(t.tLive); t.tLive = setTimeout(() => sendTune(false), 120) }
-    if (finalChanged) { clearTimeout(t.tFinal); t.tFinal = setTimeout(() => sendTune(true), 900) }
-  }, [values, record, activeId, runState, sendTune])
-
-  const rerun = useCallback((rec: RunRecord) => {
-    setActiveId(rec.feature); setError(''); setProgress(null)
-    if (rec.meta?.params) setValues((s) => ({ ...s, [rec.feature]: { ...s[rec.feature], ...rec.meta.params } }))
-    setRecord({ ...rec, input: rec.input ?? '' }); setRunState('result')                // its files are still on the box: show and offer them again
-  }, [])
+    const late = keyOf(v, LIVE_FILES) !== t.final
+    setFilesOld(late)
+    if (keyOf(v, LIVE) !== t.live) { clearTimeout(t.tLive); t.tLive = setTimeout(() => sendTune(false), 120) }
+    if (late) { clearTimeout(t.tFinal); t.tFinal = setTimeout(() => sendTune(true), 900) }
+  }, [values.relief, relief, sendTune])
 
   return {
-    features, active, activeId, values: values[activeId] || {}, allValues: values,
-    file: files[activeId] || null, preview: previews[activeId] || '',
-    file2: files2[activeId] || null, preview2: previews2[activeId] || '',
-    advancedOpen, setAdvancedOpen, historyOpen, setHistoryOpen, sysOpen, setSysOpen,
-    runState, record, error, progress, elapsed, running, live, watching, watch, watchCancel, tuning, filesOld,
-    comfy, models, system, jobs, toasts, bootErr,
-    selectFeature, setVal, onUpload, onUpload2, generate, cancel, downloadWeights, doComfy, rerun, addToast,
+    features, active, activeId, values: values[activeId] || {}, input: inputs[activeId] || null, input2: inputs2[activeId] || null,
+    record, error, runState, runId, running, runningHere, progress, elapsed, live, liveJob, watching, watchHere, watch, watchStop,
+    tuning, filesOld, comfy, models, system, offline, jobs, toasts, systemOpen, setSystemOpen,
+    select, setVal, upload, generate, cancel, dismissError, sendTo, openJob, downloadWeights, doComfy, addToast, dropToast,
   }
 }
 

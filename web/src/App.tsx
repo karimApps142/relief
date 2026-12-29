@@ -1,133 +1,92 @@
-import { useState } from 'react'
+// Page frame: menu on the left, the open tool beside it. Pictures can be dropped or pasted anywhere.
+import { useEffect, useRef, useState } from 'react'
 import { useStudio } from './studio'
-import { Icon, featureIcon } from './icons'
-import Controls from './Controls'
-import Results from './Results'
+import type { FeatureSchema } from './api'
+import { GROUPS, iconOf, toolName, toolOf } from './tools'
+import { Icon } from './icons'
+import { IconButton } from './ui'
+import Stage from './Stage'
+import Inspector from './Inspector'
+import System from './System'
+import ClayPrompts from './ClayPrompts'
 import Chat from './Chat'
-import { LiteBanner, ComfyWizard, HistoryPanel, SystemPanel, Toasts } from './panels'
+
+const FOLD = 'relief.menuFolded'
+function takes(f: FeatureSchema, file: File): boolean {
+  if (f.needs_mesh) return /\.(obj|stl|glb|gltf|ply|off|3mf)$/i.test(file.name)
+  if (f.needs_audio) return file.type.startsWith('audio/')
+  return f.needs_image && (file.type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(file.name))
+}
 
 export default function App() {
-  const s = useStudio()
-  const { active, comfy, models, system } = s
-  // Chat is a section, not a feature: it is a stateful conversation rather than a one-shot
-  // job, so it sits outside REGISTRY and owns its own layout instead of Controls/Results.
-  const [section, setSection] = useState<'studio' | 'chat'>('studio')
+  const s = useStudio(), chat = s.activeId === 'chat'
+  const [slim, setSlim] = useState(() => localStorage.getItem(FOLD) === '1')
+  const [nav, setNav] = useState(false)                       // phone: menu open
+  const [prompts, setPrompts] = useState(false)
+  const [over, setOver] = useState(false)
+  const now = useRef(s); now.current = s
 
-  // Feature-aware engine readiness: relight needs the IC-Light node + relight models; image3d
-  // needs the Hunyuan3D wrapper node + its shape checkpoint; clarity needs the Ultimate SD
-  // Upscale node + the clarity models (Tile ControlNet + checkpoint + LoRA); the rest need Krea.
-  const comfyReady = (() => {
-    if (!comfy || !comfy.installed || !comfy.running) return false
-    if (active?.id === 'relight' || active?.id === 'portrait') {
-      const m = Object.values(comfy.relight_models || {})
-      return !!comfy.nodes?.iclight && m.length > 0 && m.every(Boolean)
+  useEffect(() => { document.title = s.activeId ? `${chat ? 'Chat' : toolName(s.activeId, s.active?.name || '')} · Relief Studio` : 'Relief Studio' }, [s.activeId, s.active])
+  useEffect(() => {
+    let depth = 0
+    const give = (file?: File | null) => {
+      const { active: f, input, input2, upload, addToast, runningHere } = now.current
+      if (!file || !f || runningHere) return
+      if (!takes(f, file)) { addToast('danger', f.needs_mesh ? 'This tool needs a 3D model (STL, OBJ, GLB or PLY).' : f.needs_image ? 'This tool needs a picture (PNG or JPG).' : 'This tool does not use a file.'); return }
+      upload(file, !!f.needs_image2 && !!input && !input2)
     }
-    if (active?.id === 'image3d') {
-      const m = Object.values(comfy.hunyuan3d_models || {})
-      return !!comfy.nodes?.hy3dwrap && m.length > 0 && m.every(Boolean)
+    const files = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files')
+    const enter = (e: DragEvent) => { if (files(e)) { depth++; setOver(true) } }
+    const leave = () => { depth = Math.max(0, depth - 1); if (!depth) setOver(false) }
+    const hover = (e: DragEvent) => { if (files(e)) e.preventDefault() }
+    const end = () => { depth = 0; setOver(false) }
+    const drop = (e: DragEvent) => { if (!files(e)) return; if (!e.defaultPrevented) give(e.dataTransfer!.files[0]); e.preventDefault() }
+    const paste = (e: ClipboardEvent) => { const x = [...(e.clipboardData?.files || [])][0]; if (x) { e.preventDefault(); give(x) } }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) (document.querySelector('.insp-foot .btn:not(:disabled)') as HTMLButtonElement | null)?.click() }
+    window.addEventListener('dragenter', enter); window.addEventListener('dragleave', leave); window.addEventListener('dragover', hover)
+    window.addEventListener('drop', end, true); window.addEventListener('drop', drop); window.addEventListener('paste', paste); window.addEventListener('keydown', key)
+    return () => {
+      window.removeEventListener('dragenter', enter); window.removeEventListener('dragleave', leave); window.removeEventListener('dragover', hover)
+      window.removeEventListener('drop', end, true); window.removeEventListener('drop', drop); window.removeEventListener('paste', paste); window.removeEventListener('keydown', key)
     }
-    if (active?.id === 'clarity') {
-      const m = Object.values(comfy.clarity_models || {})
-      return !!comfy.nodes?.usdu && m.length > 0 && m.every(Boolean)
-    }
-    if (active?.id === 'image_edit' || active?.id === 'room_mockup' || active?.id === 'apply_texture' || active?.id === 'relief_ai') {
-      const m = Object.values(comfy.qwen_edit_models || {})
-      return !!comfy.nodes?.gguf && m.length > 0 && m.every(Boolean)
-    }
-    return Object.values(comfy.models).every(Boolean)
-  })()
-  const showComfyGate = !!active && active.engine === 'comfy' && !comfyReady
-  const reliefDot = models?.installed ? 'var(--hf-accent)' : 'var(--hf-warning)'
-  const comfyDot = comfyReady ? 'var(--hf-accent)' : comfy?.installed ? 'var(--hf-warning)' : 'var(--hf-text-tertiary)'
-  const vramPct = system?.vram_percent || 0
-  const vramColor = vramPct >= 90 ? 'var(--hf-danger)' : vramPct >= 75 ? 'var(--hf-warning)' : 'var(--hf-accent)'
+  }, [])
 
-  const railBtn = (id: string, icon: string, title: string, dot?: boolean) => {
-    const on = section === 'studio' && s.activeId === id
-    return (
-      <button key={id} onClick={() => { setSection('studio'); s.selectFeature(id) }} title={title} className="rs-hover"
-        style={{ position: 'relative', width: 46, height: 46, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 13, border: 'none', cursor: 'pointer',
-          background: on ? 'var(--hf-fill-medium)' : 'transparent', color: on ? 'var(--hf-text-primary)' : 'var(--hf-text-secondary)' }}>
-        <Icon name={icon} size={20} />
-        {dot && <span style={{ position: 'absolute', top: 7, right: 7, width: 7, height: 7, borderRadius: 99, background: 'var(--hf-warning)', border: '1.5px solid var(--hf-bg-base)' }} />}
-      </button>
-    )
-  }
-
-  const pill = (dot: string, label: string) => (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 7, height: 32, padding: '0 11px', borderRadius: 99, border: '1px solid var(--hf-border)', background: 'var(--hf-surface-1)', fontSize: 12, color: 'var(--hf-text-secondary)' }}>
-      <span style={{ width: 7, height: 7, borderRadius: 99, background: dot }} />{label}
-    </div>
+  const busyId = s.offline ? '' : s.running ? s.runId : s.liveJob?.feature || ''
+  const pct = (s.running ? s.progress : s.live)?.percent || 0
+  const y = s.system
+  const item = (id: string, name: string, icon: string) => (
+    <button key={id} type="button" className="tool" aria-current={s.activeId === id ? 'page' : undefined} title={slim ? name : undefined} aria-label={name}
+      onClick={() => { s.select(id); setNav(false) }}><Icon name={icon} size={16} sw={1.8} /><span className="hide-slim cut">{name}</span>{busyId === id && <span className="live" title="Running" />}</button>
   )
-
+  const fold = () => { localStorage.setItem(FOLD, slim ? '0' : '1'); setSlim(!slim) }
   return (
-    <div style={{ display: 'flex', height: '100vh', width: '100%', overflow: 'hidden', background: 'var(--hf-bg)' }}>
-      {/* ICON RAIL */}
-      <aside style={{ width: 72, flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '16px 0 14px', borderRight: '1px solid var(--hf-border)', background: 'var(--hf-bg-base)' }}>
-        <span title="Relief Studio · local" style={{ width: 38, height: 38, borderRadius: 11, background: 'var(--hf-white)', color: 'var(--hf-text-inverse)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icon name="logo" size={20} /></span>
-        <div style={{ width: 26, height: 1, background: 'var(--hf-border)', margin: '9px 0 7px' }} />
-        {s.features.map((f) => railBtn(f.id, featureIcon(f.icon), f.name, f.id === 'relief' && !!models && !models.installed))}
-        <div style={{ width: 26, height: 1, background: 'var(--hf-border)', margin: '8px 0 7px' }} />
-        <button onClick={() => setSection('chat')} title="Chat — local LLM" className="rs-hover"
-          style={{ width: 46, height: 46, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 13, border: 'none', cursor: 'pointer',
-            background: section === 'chat' ? 'var(--hf-fill-medium)' : 'transparent', color: section === 'chat' ? 'var(--hf-text-primary)' : 'var(--hf-text-secondary)' }}>
-          <Icon name="chat" size={20} />
+    <div className={`app ${slim ? 'slim' : ''} ${nav ? 'nav' : ''}`}>
+      {nav && <div className="nav-scrim" onClick={() => setNav(false)} />}
+      <nav className="side" aria-label="Tools">
+        <div className="brand"><span style={{ color: 'var(--petrol)', display: 'flex' }}><Icon name="logo" size={21} /></span><span className="hide-slim grow">Relief Studio</span>
+          <span className="fold"><IconButton icon="panel" size={16} label={slim ? 'Show the menu names' : 'Make the menu small'} onClick={fold} /></span></div>
+        <div className="tools">{GROUPS.map((g) => {
+          const list = s.features.filter((f) => toolOf(f).group === g)
+          if (!list.length) return null
+          return <div key={g}><h2>{g}</h2>{list.map((f) => item(f.id, toolOf(f).name, iconOf(f)))}{g === 'More' && item('chat', 'Chat', 'chat')}</div>
+        })}</div>
+        <button type="button" className="machine" onClick={() => s.setSystemOpen(true)} aria-label="About the GPU PC">
+          <span className="hflex"><span className={`lamp ${s.offline ? 'bad' : busyId ? 'busy' : y ? 'ok' : ''}`} /><b className="hide-slim cut">{s.offline ? 'Not answering' : busyId ? toolName(busyId, 'Working') : y ? 'Ready' : 'Connecting…'}</b></span>
+          {!s.offline && (busyId ? <><span className="hide-slim mut num">{pct ? `${pct}% done` : 'Working…'}</span><span className="bar" style={{ width: '100%' }}><i style={{ width: `${pct}%`, background: 'var(--copper)' }} /></span></>
+            : y?.available && <><span className="hide-slim mut num">{y.vram_used} of {y.vram_total} GB in use</span><span className={`bar ${y.vram_percent >= 90 ? 'hot' : ''}`} style={{ width: '100%' }}><i style={{ width: `${y.vram_percent}%` }} /></span></>)}
         </button>
-        <div style={{ flex: 1 }} />
-        <button onClick={() => s.setSysOpen(true)} title={system ? `VRAM ${system.vram_used} / ${system.vram_total} GB` : 'System'} className="rs-hover"
-          style={{ width: 46, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5, padding: '8px 0', borderRadius: 13, border: 'none', background: 'transparent', cursor: 'pointer' }}>
-          <div style={{ width: 7, height: 30, borderRadius: 99, background: 'var(--hf-fill-strong)', overflow: 'hidden', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
-            <div style={{ width: '100%', height: `${vramPct}%`, background: vramColor, transition: 'height .25s var(--hf-ease-out)' }} />
-          </div>
-          <span style={{ font: '600 9px var(--hf-font-sans)', letterSpacing: '.04em', color: 'var(--hf-text-tertiary)' }}>VRAM</span>
-        </button>
-        <button onClick={() => s.setSysOpen(true)} title="System & health" className="rs-hover"
-          style={{ width: 46, height: 46, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 13, border: 'none', background: 'transparent', color: 'var(--hf-text-secondary)', cursor: 'pointer' }}><Icon name="system" size={20} /></button>
-      </aside>
-
-      {/* MAIN */}
-      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-        <header style={{ height: 62, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '0 26px', borderBottom: '1px solid var(--hf-border)', background: 'var(--hf-bg-base)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
-            <span style={{ font: '700 14.5px var(--hf-font-sans)', letterSpacing: '-.01em' }}>Relief Studio</span>
-            <span style={{ color: 'var(--hf-text-tertiary)', flexShrink: 0, display: 'flex' }}><Icon name="chevronRight" size={14} sw={2} /></span>
-            <span style={{ font: '600 14px var(--hf-font-sans)', color: 'var(--hf-text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{section === 'chat' ? 'Chat' : active?.name || '…'}</span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-            {pill(reliefDot, 'Depth weights')}
-            {pill(comfyDot, 'Image engine')}
-            <button onClick={() => s.setHistoryOpen(!s.historyOpen)} title="Recent generations" className="rs-hover-border"
-              style={{ width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 10, cursor: 'pointer', transition: 'background .14s,border-color .14s,color .14s', border: `1px solid ${s.historyOpen ? 'var(--hf-border-strong)' : 'var(--hf-border)'}`, background: s.historyOpen ? 'var(--hf-fill-medium)' : 'var(--hf-surface-1)', color: s.historyOpen ? 'var(--hf-text-primary)' : 'var(--hf-text-secondary)' }}><Icon name="history" size={18} /></button>
-            <button onClick={() => s.setSysOpen(true)} title="System & health" className="rs-hover-border"
-              style={{ width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 10, border: '1px solid var(--hf-border)', background: 'var(--hf-surface-1)', color: 'var(--hf-text-secondary)', cursor: 'pointer' }}><Icon name="system" size={18} /></button>
-          </div>
-        </header>
-
-        <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: section === 'chat' ? 'hidden' : 'auto' }}>
-          {s.bootErr && (
-            <div style={{ margin: '16px 26px', borderRadius: 12, border: '1px solid var(--hf-danger)', background: 'var(--hf-danger-dim)', padding: '14px 16px', font: '500 13px var(--hf-font-sans)', color: 'var(--hf-danger)' }}>
-              Can’t reach the API ({s.bootErr}). Is the server running on :8000?
-            </div>
-          )}
-          {section === 'chat' && <Chat />}
-          {section === 'studio' && active && (showComfyGate ? (
-            <ComfyWizard s={s} />
-          ) : (
-            <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '420px 1fr' }}>
-              <Controls s={s} />
-              <section style={{ minWidth: 0, minHeight: 0, overflow: 'auto', padding: '20px 24px', background: 'var(--hf-bg)' }}>
-                <LiteBanner s={s} />
-                <Results s={s} />
-              </section>
-            </div>
-          ))}
-          {section === 'studio' && !active && !s.bootErr && <div style={{ padding: 26, fontSize: 13, color: 'var(--hf-text-tertiary)' }}>Loading features…</div>}
-        </div>
+      </nav>
+      <div className="main">
+        {chat ? <Chat onMenu={() => setNav(true)} />
+          : s.active ? <div className={`work ${over ? 'over' : ''}`}><Stage s={s} onMenu={() => setNav(true)} onPrompts={() => setPrompts(true)} /><Inspector key={s.activeId} s={s} onPrompts={() => setPrompts(true)} /></div>
+          : <div className="window"><div className="center">{s.offline ? <><Icon name="warning" size={34} sw={1.5} /><h2>The GPU PC is not answering</h2><p>It may be asleep: move its mouse. If that does not help, run start.bat there. This page connects by itself.</p></> : <><span className="spin" /><p>Connecting…</p></>}</div></div>}
       </div>
-
-      <HistoryPanel s={s} />
-      <SystemPanel s={s} />
-      <Toasts s={s} />
+      {s.systemOpen && <System s={s} />}
+      {prompts && <ClayPrompts onClose={() => setPrompts(false)} />}
+      <div className="toasts" role="status">{s.toasts.map((t) => (
+        <div key={t.id} className={`toast ${t.tone}`}><Icon name={t.tone === 'danger' ? 'warning' : t.tone === 'success' ? 'check' : 'info'} size={16} sw={2.2} /><span>{t.msg}</span>
+          {t.action && <button type="button" className="link" onClick={() => { t.action!.run(); s.dropToast(t.id) }}>{t.action.label}</button>}</div>
+      ))}</div>
     </div>
   )
 }

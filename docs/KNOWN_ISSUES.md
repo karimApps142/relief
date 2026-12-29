@@ -23,17 +23,17 @@ Verified in code on 2026-12-09. Ordered by how likely they are to bite someone a
 13. The network's files (`data/models/relief_net/`) are not in git. A new machine has no relief engine until they are copied by hand; Clay mode then falls back to DA-V2-L (non-commercial licence) with a note. **Download models** (BiRefNet + DA-V2-L) is needed too: without it the program stays in lite mode, and Clay mode gives only a rough stand-in, also with a note.
 
 ## Frontend
-14. Switching features mid-run doesn't bump `runId`: the old result shows under the newly selected feature. The rail isn't disabled while running.
+14. (Fixed 2026-12-29: a run belongs to its tool; other tools stay usable while it runs.)
 15. Cancel interrupts ComfyUI and calls `POST /api/cancel`, which only stops jobs that register a hook (`relief_progress.on_cancel`). Vectorize does (kills its worker); other local jobs keep running server-side and the GPU stays busy.
 16. Leaving Chat mid-stream loses the rest of the reply (no abort on unmount; server keeps generating).
-17. A comfy feature without a `comfyReady` branch is gated on the full Krea core (~11.7 GB).
-18. `Results.tsx` preview caption defaults to relief_ai text; pass a label via `relief_progress.set_preview(url, label)` (Vectorize does).
-19. Compare mode hides every non-compare artifact.
-20. History can only re-run params; it can't reopen old artifacts.
+17. A comfy feature without a `need` in `web/src/tools.ts` waits for the full Krea core (~11.7 GB).
+18. (Fixed: the mid-run preview has no default caption any more.)
+19. (Fixed: before/after is one view; the other files have their own.)
+20. (Fixed: history reopens a result with its settings and picture. A 3D model or voice sample must be chosen again.)
 21. Every `stepper` control gets a seed "Randomize" button.
-22. `Controls.tsx` comment says `s.values` holds only touched params; defaults are seeded at boot.
-23. `<model-viewer>` (unpinned unpkg) and Geist fonts need network.
-24. `LiteBanner` hardcodes "2.3 GB".
+22. (Fixed: comment removed with `Controls.tsx`.)
+23. (Fixed: font and 3D viewer are bundled; the UI needs no internet.)
+24. The lite note in `Stage.tsx` and the sizes in `tools.ts` `need` are typed in by hand ("2.3 GB", "11.7 GB", …).
 
 ## Feature-specific
 25. text2img/img2img offer quants Q3/Q5/Q6 but only `krea2_turbo-Q4_K_M.gguf` is downloaded.

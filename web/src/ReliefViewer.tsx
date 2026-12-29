@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { Icon } from './icons'
+import { Poster } from './ui'
 
 // Large studio-lit 3D view of a relief plate. `url` is either the packed height PNG
 // written by Clay mode (`relief3d.png`: R = high byte, G = low byte of the 16-bit height)
@@ -19,6 +20,8 @@ type Props = {
   url: string
   depthRatio: number        // relief depth ÷ plate width (both in mm)
   busy?: boolean
+  poster?: string             // small picture shown until the 3D data is here
+  children?: React.ReactNode  // more buttons for the lower right corner
 }
 
 async function loadHeights(url: string): Promise<Heights> {
@@ -136,7 +139,7 @@ function heightColors({ w, h, z }: Heights, nz: Float32Array): Uint8Array {
   for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
     const e = Math.min(1, Math.max(0, z[i])) * BINS, b = Math.min(BINS - 1, e | 0) * 3, t = Math.min(1, e - b / 3)
     const g = 1 - smooth(0.0, 0.03, z[i])                                 // 1 on the flat background
-    const f = g > 0 ? smooth(0.1, 1.3, x / (w - 1) * 0.8 + (1 - y / (h - 1)) * 0.7) : 0
+    const f = g > 0 ? smooth(0.1, 1.3, x / (w - 1) * 0.8 + (1 - y / (h - 1 || 1)) * 0.7) : 0
     const shade = 0.28 + 0.72 * smooth(0.18, 0.8, nz[i])                  // steep walls -> dark outline
     for (let q = 0; q < 3; q++) {
       const v = ramp[b + q] * (1 - t) + ramp[b + 3 + q] * t
@@ -147,7 +150,19 @@ function heightColors({ w, h, z }: Heights, nz: Float32Array): Uint8Array {
   return out
 }
 
-export default function ReliefViewer({ url, depthRatio, busy }: Props) {
+// A preview GLB brings no colours and often no normals: colour its points by height the same way.
+function colorMesh(m: THREE.Mesh, lo: number, hi: number) {
+  const g = m.geometry
+  if (!g.getAttribute('normal')) g.computeVertexNormals()
+  const pos = g.getAttribute('position'), nor = g.getAttribute('normal'), n = pos.count
+  const z = new Float32Array(n), nz = new Float32Array(n), rgb = new Float32Array(n * 3), c = new THREE.Color()
+  for (let i = 0; i < n; i++) { z[i] = (pos.getZ(i) - lo) / (hi - lo || 1); nz[i] = Math.abs(nor.getZ(i)) }
+  const b = heightColors({ w: n, h: 1, z }, nz)
+  for (let i = 0; i < n; i++) c.setRGB(b[i * 4] / 255, b[i * 4 + 1] / 255, b[i * 4 + 2] / 255, THREE.SRGBColorSpace).toArray(rgb, i * 3)
+  g.setAttribute('color', new THREE.BufferAttribute(rgb, 3))
+}
+
+export default function ReliefViewer({ url, depthRatio, busy, poster, children }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const [style, setStyle] = useState<ViewStyle>(() => (localStorage.getItem(STYLE_KEY) as ViewStyle) || 'color')
   const styleRef = useRef(style)
@@ -278,8 +293,10 @@ export default function ReliefViewer({ url, depthRatio, busy }: Props) {
       new GLTFLoader().load(url, (gltf) => {
         if (!alive) return
         for (const m of [a.mats.gold, a.mats.color]) { m.normalMap = null; m.map = null; m.needsUpdate = true }   // a GLB has its own normals
+        a.mats.color.vertexColors = true
         const root = gltf.scene
         const box = new THREE.Box3().setFromObject(root)
+        root.traverse((o) => { if ((o as THREE.Mesh).isMesh) colorMesh(o as THREE.Mesh, box.min.z, box.max.z) })
         const s = 1 / Math.max(1e-6, box.max.x - box.min.x)
         const c = box.getCenter(new THREE.Vector3())
         root.scale.setScalar(s)
@@ -293,7 +310,7 @@ export default function ReliefViewer({ url, depthRatio, busy }: Props) {
       const plateH = (d.h - 1) / (d.w - 1), { normal, color } = surfaceTextures(d, depthRatio)
       const old = [a.mats.gold.normalMap, a.mats.color.map]
       for (const m of [a.mats.gold, a.mats.color]) { m.normalMap = normal; m.normalMapType = THREE.ObjectSpaceNormalMap; m.needsUpdate = true }
-      a.mats.color.map = color
+      a.mats.color.map = color; a.mats.color.vertexColors = false
       old.forEach((t) => t?.dispose())
       swap(new THREE.Mesh(surfaceGeometry(shrink(d, GEO_MAX), plateH, depthRatio), a.mats[styleRef.current]), plateH)
     }
@@ -306,39 +323,22 @@ export default function ReliefViewer({ url, depthRatio, busy }: Props) {
     return () => { alive = false }
   }, [url, depthRatio])
 
-  const btn: React.CSSProperties = { width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 10, border: '1px solid rgba(255,255,255,.14)', background: 'rgba(20,20,24,.55)', color: 'rgba(255,255,255,.85)', cursor: 'pointer', backdropFilter: 'blur(6px)' }
-  const full = () => {
-    const el = host.current?.parentElement
-    if (!el) return
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
-    else el.requestFullscreen().catch(() => {})
-  }
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', borderRadius: 16, overflow: 'hidden',
-      background: 'radial-gradient(120% 90% at 50% 35%, #3a3a40 0%, #1d1d22 55%, #0e0e11 100%)' }}>
-      <div ref={host} style={{ position: 'absolute', inset: 0, cursor: 'grab' }} />
-      {(loading || error) && (
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,.6)', font: '500 13px var(--hf-font-sans)', pointerEvents: 'none' }}>
-          {error || 'Loading 3D view…'}
+    <div className="fill">
+      <div ref={host} className="fill" style={{ cursor: 'grab' }} role="img" aria-label="3D view of the relief" />
+      {loading && poster && <Poster src={poster} />}
+      {(error || (loading && !poster)) && <div className="center" style={{ pointerEvents: 'none' }}><p>{error || 'Loading the 3D view…'}</p></div>}
+      {busy && !loading && <span className="win-tag"><span className="spin" />Updating…</span>}
+      <div className="win-foot">
+        {style === 'color' ? <span className="legend">Low<i />High</span> : <span />}
+        <div className="hflex">
+          <button type="button" className="win-btn" title={style === 'color' ? 'Show it in gold' : 'Show the height as colours'} onClick={() => setStyle(style === 'color' ? 'gold' : 'color')}>
+            <span style={{ width: 11, height: 11, borderRadius: 99, background: style === 'color' ? '#c08a45' : 'var(--ramp)' }} />{style === 'color' ? 'Gold' : 'Colours'}
+          </button>
+          <button type="button" className="win-btn" title="Straight view again. Drag to turn, right-drag to move, scroll to zoom." aria-label="Reset the view" onClick={() => api.current?.home()}><Icon name="home" size={15} /></button>
+          {children}
         </div>
-      )}
-      {busy && (
-        <span style={{ position: 'absolute', top: 12, left: 12, display: 'inline-flex', alignItems: 'center', gap: 6, height: 26, padding: '0 11px', borderRadius: 99, background: 'rgba(20,20,24,.6)', color: 'rgba(255,255,255,.85)', font: '600 11px var(--hf-font-sans)', backdropFilter: 'blur(6px)' }}>
-          <span style={{ width: 7, height: 7, borderRadius: 99, background: 'var(--hf-live)', animation: 'rs-pulse 1.6s var(--hf-ease-out) infinite' }} />Updating…
-        </span>
-      )}
-      <div style={{ position: 'absolute', right: 12, bottom: 12, display: 'flex', gap: 8 }}>
-        <button title={style === 'color' ? 'Switch to gold' : 'Switch to colour by height'} style={{ ...btn, width: 'auto', padding: '0 11px', gap: 7, font: '600 11.5px var(--hf-font-sans)' }}
-          onClick={() => setStyle(style === 'color' ? 'gold' : 'color')}>
-          <span style={{ width: 12, height: 12, borderRadius: 99, background: style === 'color' ? 'linear-gradient(135deg,#2f8f9f,#3f9f5e 55%,#cf8259)' : '#c08a45' }} />
-          {style === 'color' ? 'Colour' : 'Gold'}
-        </button>
-        <button title="Reset view" style={btn} onClick={() => api.current?.home()}><Icon name="rerun" size={15} /></button>
-        <button title="Full screen" style={btn} onClick={full}><Icon name="expand" size={15} /></button>
       </div>
-      <span style={{ position: 'absolute', left: 14, bottom: 14, font: '400 11px var(--hf-font-sans)', color: 'rgba(255,255,255,.45)', pointerEvents: 'none' }}>
-        Drag to rotate · right-drag to pan · scroll to zoom
-      </span>
     </div>
   )
 }

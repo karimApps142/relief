@@ -21,16 +21,16 @@ Tick every row that applies. Rows marked **always** are needed for every feature
 | # | File | Change | When |
 |---|---|---|---|
 | 1 | `features/<name>.py` | `Feature` subclass | always |
-| 2 | `features/__init__.py` | import + `register(...)`. **Registration order is the UI rail order**; the first one is the default tab | always |
+| 2 | `features/__init__.py` | import + `register(...)`. **Registration order is the order inside a menu group**; the first one opens by default | always |
 | 3 | `server.py` `_model_label` | add a branch by `feat.id` so history/meta shows the right model. Without it, comfy features show "Krea-2-Turbo Q4_K_M" and local features show `""` | always (for correct meta) |
 | 4 | `comfy_manager.py` | new `*_MODELS` dict, merge it into `_download` `all_models`, add a `status()` key | comfy feature with new weights |
 | 5 | `comfy_manager.py` | `*_GIT` const, clone block in `_install`, flag in `_nodes_status()` | comfy feature with a new custom node |
 | 6 | `web/src/api.ts` `ComfyStatus` | add the new `status()` key to the type | if row 4 or 5 |
-| 7 | `web/src/App.tsx` `comfyReady` | add a branch by feature id checking your node flag + model group. **Without it the feature is gated on the full Krea core (~11.7 GB)** | if row 4 or 5 |
-| 8 | `web/src/panels.tsx` `ComfyWizard` | matching `isX` flag, models, `nodeKey`, step labels/sizes. Must agree with row 7 | if row 4 or 5 |
-| 9 | `web/src/Results.tsx` `compareArt` id list | add the id for a before/after slider (hides every other artifact) | image → image features |
-| 10 | `web/src/Results.tsx` `ARTLABEL` | pretty label for a new artifact key | new artifact keys (optional) |
-| 11 | `web/src/Results.tsx` grid id list | 2-column layout | multi-artifact features (optional) |
+| 7 | `web/src/tools.ts` `TOOLS` | menu group, plain name, one-line blurb, button text, `done` text, empty-window text. Without it the tool works but lands in "More" with its server name | always (recommended) |
+| 8 | `web/src/tools.ts` `need` | an `EngineNeed` with your models key, node flag and size. **Without it the feature waits for the full Krea core (~11.7 GB)** | if row 4 or 5 |
+| 9 | `web/src/tools.ts` `compare: true` | opens the result on a before/after view | image → image features |
+| 10 | `web/src/tools.ts` `ART`, `LABELS` | plain names for new artifact keys and settings | optional |
+| 11 | `web/src/System.tsx` | add the new model group to the list | if row 4 |
 | 12 | `web/src/icons.tsx` `STROKE` | new SVG path, 24×24, Lucide style | only if no existing icon fits (§4.8) |
 | 13 | `models.py` | `@lru_cache(maxsize=1)` loader **and** add it to the `unload_all()` tuple | local GPU feature with a new model |
 | 14 | `backends.py` | method on both `FullBackend` and `LiteBackend` (cheap CPU stub) | only if the relief pipeline needs it |
@@ -281,7 +281,7 @@ print("OK")
 - [ ] `RELIEF_BACKEND=lite python test_geom.py`, `python test_pipeline.py`, new test pass.
 - [ ] `_model_label` branch added; `engine` and `needs_comfy` agree.
 - [ ] Artifacts flat in `out_dir`, main one under `image`/`heightmap`, seed written back.
-- [ ] Comfy feature: `comfyReady` + `ComfyWizard` + `ComfyStatus` updated, or it's deliberately gated on Krea.
+- [ ] Comfy feature: `tools.ts` `need` + `ComfyStatus` updated, or it's deliberately gated on Krea.
 - [ ] Any `web/src` change: `cd web && npx tsc --noEmit -p . && npm run build`, commit `web/dist`.
 - [ ] `docs/ARCHITECTURE.md` §6/§7 updated.
 - [ ] GPU/ComfyUI behaviour verified on the Windows box (`F:\relief`, `start.bat`).

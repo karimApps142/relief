@@ -43,24 +43,30 @@ const STROKE: Record<string, string[]> = {
   trash: ['M3 6h18', 'M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6'],
   sliders: ['M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3', 'M1 14h6M9 8h6M17 16h6'],
   panel: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M9 3v18'],
+  menu: ['M4 6h16M4 12h16M4 18h16'],
+  info: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 16v-5M12 8h.01'],
+  help: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M9.1 9a3 3 0 0 1 5.8 1c0 2-2.9 2.6-2.9 4M12 17h.01'],
+  arrow: ['M5 12h14M13 6l6 6-6 6'],
+  home: ['M4 11.5 12 4l8 7.5', 'M6.5 10v9h11v-9'],
+  grid: ['M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z'],
   brain: ['M12 5a3 3 0 0 0-6 0 3 3 0 0 0-2 5.2A3 3 0 0 0 6 16a3 3 0 0 0 6 0z', 'M12 5a3 3 0 0 1 6 0 3 3 0 0 1 2 5.2A3 3 0 0 1 18 16a3 3 0 0 1-6 0z', 'M12 5v14'],
 }
 const FILL: Record<string, string[]> = {
-  logo: ['M12 2 9.5 9.5 2 12l7.5 2.5L12 22l2.5-7.5L22 12l-7.5-2.5z'],
+  logo: ['M2 20h20v-3.2c-2.6 0-3.4-1.5-4.6-4.2C15.9 9.200 14.600 5 12 5s-3.900 4.200-5.400 7.600C5.400 15.300 4.600 16.800 2 16.800z'],
 }
 const FEATURE: Record<string, string> = { box: 'relief', text: 'text', image: 'image', upscale: 'upscale' }
 
 export function Icon({ name, size = 20, sw = 1.9 }: { name: string; size?: number; sw?: number }) {
   if (FILL[name]) {
     return (
-      <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
         {FILL[name].map((d, i) => <path key={i} d={d} />)}
       </svg>
     )
   }
   const paths = STROKE[name] || STROKE.cube
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"
       strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round">
       {paths.map((d, i) => <path key={i} d={d} />)}
     </svg>

@@ -249,6 +249,19 @@ assert abs(png.info["dpi"][0] - 254) < 1 and abs(tif.info["dpi"][0] - 254) < 1, 
 assert c.get("/api/jobs/%2e%2e/p_rgb.png").status_code == 404, "a job file route must not leave the jobs folder"
 print("10 machine files ok")
 
+# 10b. history: small pictures, the job's own input, and a console that cannot print every character
+r = c.get(url + "?w=160")
+tiny = Image.open(io.BytesIO(r.content))
+assert r.headers["content-type"] == "image/webp" and max(tiny.size) == 160 and len(r.content) < 20000, tiny.size
+g = np.asarray(tiny.convert("L")).astype(int)
+assert g.max() > 200 and g.min() < 20, "a 16-bit height map must not turn white or black when made small"
+assert c.get("/api/jobs/%2e%2e/p_rgb.png?w=160").status_code == 404
+listed = next(j for j in c.get("/api/jobs").json() if j["job"] == rec["job"])
+assert c.get(listed["input"]).content == bmp.getvalue(), "the history must know the picture a job was made from"
+old = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+assert server._Tee(old, server._LogFile("out/tee.log")).write("Image → Relief") and server._CURRENT is None
+print("10b history ok")
+
 # 11. STL: the surface for CNC, a closed body for 3D printing, never larger than STL_MAX
 import trimesh
 

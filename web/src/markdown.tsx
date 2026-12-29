@@ -9,6 +9,7 @@
 // inject markup into the page.
 import { useState, type ReactNode } from 'react'
 import { Icon } from './icons'
+import { copyText } from './ui'
 
 // ---------------------------------------------------------------- inline (spans)
 const INLINE = /(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|(?<!\*)\*[^*\n]+\*|__[^_]+__|~~[^~]+~~|`[^`\n]+`|\[[^\]]*\]\([^)\s]+\)|https?:\/\/[^\s<>()]+)/g
@@ -30,7 +31,7 @@ function inline(text: string, keyPrefix = ''): ReactNode[] {
     } else if (part.startsWith('`') && part.endsWith('`')) {
       out.push(
         <code key={k} style={{
-          font: '500 0.88em var(--hf-font-mono)', background: 'var(--hf-fill-medium)',
+          font: '500 0.88em var(--mono)', background: 'var(--sunk)',
           padding: '.14em .4em', borderRadius: 5, whiteSpace: 'break-spaces',
         }}>{part.slice(1, -1)}</code>,
       )
@@ -38,12 +39,12 @@ function inline(text: string, keyPrefix = ''): ReactNode[] {
       const m = /^\[([^\]]*)\]\(([^)\s]+)\)$/.exec(part)
       out.push(m
         ? <a key={k} href={m[2]} target="_blank" rel="noreferrer noopener"
-            style={{ color: 'var(--hf-info)', textDecoration: 'underline', textUnderlineOffset: 2 }}>{m[1] || m[2]}</a>
+            style={{ color: 'var(--petrol)', textDecoration: 'underline', textUnderlineOffset: 2 }}>{m[1] || m[2]}</a>
         : <span key={k}>{part}</span>)
     } else if (/^https?:\/\//.test(part)) {
       out.push(
         <a key={k} href={part} target="_blank" rel="noreferrer noopener"
-          style={{ color: 'var(--hf-info)', textDecoration: 'underline', textUnderlineOffset: 2, wordBreak: 'break-all' }}>{part}</a>,
+          style={{ color: 'var(--petrol)', textDecoration: 'underline', textUnderlineOffset: 2, wordBreak: 'break-all' }}>{part}</a>,
       )
     } else {
       out.push(<span key={k}>{part}</span>)
@@ -56,21 +57,21 @@ function inline(text: string, keyPrefix = ''): ReactNode[] {
 export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const [copied, setCopied] = useState(false)
   const copy = () => {
-    navigator.clipboard?.writeText(code).then(() => {
+    copyText(code).then(() => {
       setCopied(true)
       setTimeout(() => setCopied(false), 1600)
     }).catch(() => { /* clipboard blocked (insecure origin) — the text stays selectable */ })
   }
   return (
-    <div style={{ margin: '12px 0', borderRadius: 12, border: '1px solid var(--hf-border)', background: 'var(--hf-surface-2)', overflow: 'hidden' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 34, padding: '0 8px 0 13px', borderBottom: '1px solid var(--hf-border)', background: 'var(--hf-surface-1)' }}>
-        <span style={{ font: '600 11px var(--hf-font-mono)', letterSpacing: '.04em', color: 'var(--hf-text-tertiary)', textTransform: 'uppercase' }}>{lang || 'code'}</span>
-        <button onClick={copy} className="rs-hover" title="Copy code"
-          style={{ display: 'flex', alignItems: 'center', gap: 5, height: 24, padding: '0 8px', borderRadius: 7, border: 'none', background: 'transparent', cursor: 'pointer', font: '600 11.5px var(--hf-font-sans)', color: copied ? 'var(--hf-accent)' : 'var(--hf-text-secondary)' }}>
+    <div style={{ margin: '12px 0', borderRadius: 12, border: '1px solid var(--line)', background: 'var(--body)', overflow: 'hidden' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 34, padding: '0 8px 0 13px', borderBottom: '1px solid var(--line)', background: 'var(--raised)' }}>
+        <span style={{ font: '600 11px var(--mono)', color: 'var(--ink-3)'}}>{lang || 'code'}</span>
+        <button onClick={copy} title="Copy code"
+          style={{ display: 'flex', alignItems: 'center', gap: 5, height: 24, padding: '0 8px', borderRadius: 7, border: 'none', background: 'transparent', cursor: 'pointer', font: '600 11.5px var(--font)', color: copied ? 'var(--green)' : 'var(--ink-2)' }}>
           <Icon name={copied ? 'check' : 'copy'} size={13} sw={2} />{copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre style={{ margin: 0, padding: '12px 14px', overflowX: 'auto', font: '400 12.5px/1.65 var(--hf-font-mono)', color: 'var(--hf-text-primary)' }}>
+      <pre style={{ margin: 0, padding: '12px 14px', overflowX: 'auto', font: '400 12.5px/1.65 var(--mono)', color: 'var(--ink)' }}>
         <code>{code}</code>
       </pre>
     </div>
@@ -165,7 +166,7 @@ const H_SIZE = [0, 20, 17.5, 15.5, 14.5, 14, 13.5]
 export function Markdown({ text }: { text: string }) {
   const blocks = parse(text)
   return (
-    <div style={{ font: '400 14.5px/1.72 var(--hf-font-sans)', color: 'var(--hf-text-primary)' }}>
+    <div style={{ font: '400 14.5px/1.72 var(--font)', color: 'var(--ink)' }}>
       {blocks.map((b, n) => {
         const k = `b${n}`
         switch (b.t) {
@@ -173,12 +174,12 @@ export function Markdown({ text }: { text: string }) {
             return <CodeBlock key={k} code={b.code} lang={b.lang} />
           case 'h':
             return (
-              <div key={k} style={{ font: `650 ${H_SIZE[b.level]}px var(--hf-font-sans)`, letterSpacing: '-.01em', margin: n === 0 ? '0 0 8px' : '20px 0 8px' }}>
+              <div key={k} style={{ font: `650 ${H_SIZE[b.level]}px var(--font)`, letterSpacing: '-.01em', margin: n === 0 ? '0 0 8px' : '20px 0 8px' }}>
                 {inline(b.text, k)}
               </div>
             )
           case 'hr':
-            return <hr key={k} style={{ border: 0, borderTop: '1px solid var(--hf-border)', margin: '18px 0' }} />
+            return <hr key={k} style={{ border: 0, borderTop: '1px solid var(--line)', margin: '18px 0' }} />
           case 'ul':
           case 'ol': {
             const Tag = b.t === 'ol' ? 'ol' : 'ul'
@@ -190,23 +191,23 @@ export function Markdown({ text }: { text: string }) {
           }
           case 'quote':
             return (
-              <blockquote key={k} style={{ margin: '12px 0', padding: '2px 0 2px 14px', borderLeft: '3px solid var(--hf-border-strong)', color: 'var(--hf-text-secondary)' }}>
+              <blockquote key={k} style={{ margin: '12px 0', padding: '2px 0 2px 14px', borderLeft: '3px solid var(--line-2)', color: 'var(--ink-2)' }}>
                 {inline(b.lines.join('\n'), k)}
               </blockquote>
             )
           case 'table':
             return (
-              <div key={k} style={{ margin: '12px 0', overflowX: 'auto', borderRadius: 10, border: '1px solid var(--hf-border)' }}>
+              <div key={k} style={{ margin: '12px 0', overflowX: 'auto', borderRadius: 10, border: '1px solid var(--line)' }}>
                 <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 13.5 }}>
                   <thead>
                     <tr>{b.head.map((c, m) => (
-                      <th key={m} style={{ textAlign: 'left', padding: '9px 12px', font: '600 12.5px var(--hf-font-sans)', color: 'var(--hf-text-secondary)', background: 'var(--hf-surface-2)', borderBottom: '1px solid var(--hf-border)', whiteSpace: 'nowrap' }}>{inline(c, `${k}h${m}`)}</th>
+                      <th key={m} style={{ textAlign: 'left', padding: '9px 12px', font: '600 12.5px var(--font)', color: 'var(--ink-2)', background: 'var(--body)', borderBottom: '1px solid var(--line)', whiteSpace: 'nowrap' }}>{inline(c, `${k}h${m}`)}</th>
                     ))}</tr>
                   </thead>
                   <tbody>
                     {b.rows.map((row, m) => (
                       <tr key={m}>{row.map((c, q) => (
-                        <td key={q} style={{ padding: '9px 12px', borderTop: m ? '1px solid var(--hf-border-subtle)' : 'none', verticalAlign: 'top' }}>{inline(c, `${k}r${m}c${q}`)}</td>
+                        <td key={q} style={{ padding: '9px 12px', borderTop: m ? '1px solid var(--line)' : 'none', verticalAlign: 'top' }}>{inline(c, `${k}r${m}c${q}`)}</td>
                       ))}</tr>
                     ))}
                   </tbody>
