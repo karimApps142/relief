@@ -356,7 +356,18 @@ def list_jobs(limit: int = 24):
             except Exception:
                 pass
     items.sort(key=lambda x: x[0], reverse=True)
-    return [{**r, **_job_inputs(OUT_ROOT / r.get("job", "?"))} for _, r in items[:limit]]
+    return [{**_with_later_settings(r), **_job_inputs(OUT_ROOT / r.get("job", "?"))} for _, r in items[:limit]]
+
+
+# Settings that came later, with the value that means "as it was": an old result must not change by itself.
+_LATER_SETTINGS = {"relief": {"deepen": 0.0, "clean_outline": False}}
+
+
+def _with_later_settings(rec):
+    params = (rec.get("meta") or {}).get("params")
+    if params:
+        rec["meta"]["params"] = {**_LATER_SETTINGS.get(rec.get("feature"), {}), **params}
+    return rec
 
 
 def _free_relief_vram():
@@ -550,7 +561,7 @@ async def relief_retune(job: str = Form(...), params: str = Form("{}"), final: s
         raise HTTPException(400, "bad job id")
     out_dir = OUT_ROOT / job
     try:
-        rec = json.loads((out_dir / "job.json").read_text())
+        rec = _with_later_settings(json.loads((out_dir / "job.json").read_text()))
     except Exception:
         raise HTTPException(404, "job not found")
     own = (rec.get("meta") or {}).get("params") or {}      # the job's own settings are the base

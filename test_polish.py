@@ -107,6 +107,34 @@ for base in (0.0, 0.2, 0.6):
     assert abs(np.median(rp.polish(true, sil, base=base)[at["plate"]]) - base) < 0.005, base
 middle = lambda a: float(np.median(a[at["left"]]))
 assert middle(f(curve=1.6)) < middle(f()) - 0.03 and middle(f(curve=0.6)) > middle(f()) + 0.03
+# 4b. deepen: narrow shapes get bolder, flat fields, the ground beside a wall and faint marks stay, 0 changes nothing
+assert np.array_equal(f(deepen=0), f())
+bold = f(deepen=0.6)
+carved = bad + 0.03 * np.sin(2 * np.pi * xx / 28) * cv2.GaussianBlur(at["flutes"].astype(np.float32), (0, 0), 4)
+bolder = [wave(rp.polish(carved, sil, deepen=d)) for d in (0, 0.3, 0.6, 1)]
+assert bolder[0] * 1.3 < bolder[2] and bolder == sorted(bolder), bolder
+for name in ("plate", "left", "right", "frame"):
+    assert bold[at[name]].std() < 0.004, (name, bold[at[name]].std())
+foot = cv2.dilate((H > 0.45).astype(np.uint8), np.ones((21, 21), np.uint8)) > 0          # the ground 3 to 10 px from a wall
+foot &= (cv2.dilate((H > 0.31).astype(np.uint8), np.ones((7, 7), np.uint8)) == 0) & (sil > 0.99)
+moved = bold - f()
+moved = moved - np.median(moved[at["plate"]])
+assert np.percentile(np.abs(moved[foot]), 99) < 0.004, "no ditch around what stands on a flat ground"
+top = bold[74:78, 100:900].mean(0)                            # along the inner rim of the frame
+assert top.std() < 0.003, "the rim of a flat field stays even"
+faint = np.full(H.shape, 0.5, np.float32) + 0.2 * np.hypot(xx - 500, yy - 400) / 700 + 0.002 * np.sin(xx / 6)
+whole = np.ones(H.shape, np.float32)
+assert np.abs(rp._deepen(faint, whole > 0, 1.0, np.zeros_like(faint)) - faint)[60:-60, 60:-60].max() < 0.002, "faint marks stay"
+
+# 4c. even_rim: teeth along the outline go, the inside is untouched, a line too thin to have an inside stays
+disc = np.hypot(xx - 500, yy - 400)
+round_sil = np.clip(300.5 - disc, 0, 1)
+teeth = np.where(disc < 299, 0.8, 0.8 - 0.3 * (np.sin(np.arctan2(yy - 400, xx - 500) * 90) > 0)).astype(np.float32) * (round_sil > 0)
+rim = (disc < 299.5) & (disc > 296)
+even = rp.even_rim(teeth, round_sil)
+assert teeth[rim].std() > 0.05 and even[rim].std() < 0.005 and np.array_equal(even[disc < 290], teeth[disc < 290])
+thin = np.zeros(H.shape, np.float32); thin[100:102, 100:900] = 0.7; thin[300:500, 300:500] = 0.4
+assert np.array_equal(rp.even_rim(thin, (thin > 0).astype(np.float32))[100:102], thin[100:102])
 print("4 sliders ok")
 
 # 5. low relief: the big forms shrink, the fine carving keeps its size

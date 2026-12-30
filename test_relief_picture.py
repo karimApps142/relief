@@ -1,5 +1,6 @@
 """test_relief_picture.py: the relief engine of Clay mode from picture to files, with the lite stand-in for the
 network. CPU only. Run: RELIEF_BACKEND=lite python test_relief_picture.py"""
+import functools
 import io
 import json
 import os
@@ -157,6 +158,8 @@ class Counting(backends.LiteBackend):
 real_backend = backends.get_backend
 backends.get_backend = lambda name=None: Counting()
 pipeline._RAW_CACHE.clear()
+AS_READ = dict(deepen=0.0, clean_outline=False)      # same pixels as the picture, no bolder details: checked on its own below
+ReliefParams = functools.partial(pipeline.ReliefParams, **AS_READ)
 kw = dict(mode="clay")
 arts = generate_relief("out/p_rgb.png", "out/engine", ReliefParams(**kw))
 hm = cv2.imread(arts["heightmap"], cv2.IMREAD_UNCHANGED)
@@ -187,9 +190,9 @@ polish, low_relief = rp.relief_polish.polish, rp.relief_polish.low_relief
 rp.relief_polish.polish = lambda h, sil, **given: passed.update(given) or h
 rp.relief_polish.low_relief = lambda h, sil, amount: passed.update(low_relief=amount) or h
 clay_retune("out/p_rgb.png", "out/engine", ReliefParams(
-    flat_areas=0.11, clay_smooth=0.22, clay_detail=0.33, groove=0.44, clay_base=0.15, clay_curve=1.3, low_relief=0.66, **kw))
+    flat_areas=0.11, clay_smooth=0.22, clay_detail=0.33, groove=0.44, clay_base=0.15, clay_curve=1.3, low_relief=0.66, **{**kw, "deepen": 0.77}))
 rp.relief_polish.polish, rp.relief_polish.low_relief = polish, low_relief
-assert passed == dict(flat=0.11, smoothing=0.22, details=0.33, groove=0.44, base=0.15, curve=1.3, low_relief=0.66), passed
+assert passed == dict(flat=0.11, smoothing=0.22, details=0.33, groove=0.44, base=0.15, curve=1.3, low_relief=0.66, deepen=0.77), passed
 print("7 sliders ok")
 
 # 8. on the GPU PC without the network's files: a plain message, no result from something else
@@ -211,7 +214,7 @@ c = TestClient(server.app)
 
 def run(name, data, **params):
     r = c.post("/api/features/relief/run", files={"file": (name, data, "image/png")},
-               data={"params": json.dumps(params)})
+               data={"params": json.dumps({**AS_READ, **params})})
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -276,4 +279,23 @@ for full in (False, True):
     small = trimesh.load(generate_relief("out/p_rgb.png", "out/engine", ReliefParams(stl_full=full, out_size="2k", **kw))["stl"])
     assert len(small.vertices) == 100 * 75 and abs(np.ptp(small.bounds[:, 0]) - W * 0.1) < 0.5, len(small.vertices)
 print("11 STL ok")
+pipeline.STL_MAX = 2048
+
+# 12. the settings that are on by default: a small picture comes out twice as large and with bolder small shapes, the
+#     plate and the STL keep their size, and switched off everything is as read
+assert pipeline.ReliefParams().deepen > 0 and pipeline.ReliefParams().clean_outline
+pic = rp.open_picture("out/p_alpha.png")
+twice = rp.enlarge(pic)
+assert twice.grey.shape == (2 * H, 2 * W) and twice.alpha.shape == twice.rgb.shape[:2] and twice.scale == 2
+assert twice.grey.dtype == np.float32 and 0 <= twice.grey.min() and twice.grey.max() <= 1 and twice.rgb.dtype == np.uint8
+assert rp.small_size(twice) == rp.small_size(pic) == f"{W} × {H}", "the hint names the size of the file"
+large = rp.Picture(np.zeros((1200, 2048, 3), np.uint8), np.zeros((1200, 2048), np.float32))
+middle = rp.Picture(np.zeros((900, 1800, 3), np.uint8), np.zeros((900, 1800), np.float32))
+assert rp.enlarge(large) is large and rp.enlarge(middle).grey.shape == (1536, 3072)
+on = generate_relief("out/p_rgb.png", "out/engine", pipeline.ReliefParams(**kw))
+hm = cv2.imread(on["heightmap"], -1)
+assert hm.shape == (2 * H, 2 * W) and abs(Image.open(on["heightmap"]).info["dpi"][0] - 508) < 1, "same mm, twice the pixels"
+stl = trimesh.load(on["stl"])
+assert len(stl.vertices) == H * W and np.allclose(np.ptp(stl.bounds, axis=0)[:2], np.ptp(open_stl.bounds, axis=0)[:2], atol=0.2)
+print("12 clean outline ok")
 print("ALL RELIEF PICTURE TESTS PASSED")

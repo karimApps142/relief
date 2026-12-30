@@ -1,6 +1,7 @@
 """test_clay.py: fine tune, output size, live changes over HTTP, jobs of removed models, picture prompts. CPU, lite.
 The relief engine is tested in test_relief_picture.py.
 Run: RELIEF_BACKEND=lite python test_clay.py"""
+import functools
 import json
 import os
 
@@ -42,6 +43,8 @@ assert big.max() <= 1.0 and np.all(np.diff(big[sil][np.argsort(h[sil])]) >= -1e-
 print("1 fine tune ok")
 
 # 2. a live change gives a small picture and the 3D data, the final one all files at the size of the picture
+AS_READ = dict(deepen=0.0, clean_outline=False)      # same pixels as the picture, no bolder details: checked on its own below
+ReliefParams = functools.partial(pipeline.ReliefParams, **AS_READ)
 arts = generate_relief("out/clay_input.png", "out/clay", ReliefParams(), backend="lite")
 assert list(arts) == ["relief3d", "shaded", "heightmap", "stl"]
 live = clay_retune("out/clay_input.png", "out/clay", ReliefParams(ft_brightness=30), backend="lite")
@@ -76,7 +79,7 @@ import server
 c = TestClient(server.app)
 retune = lambda job, final="0", **given: c.post("/api/relief/retune", data={"job": job, "params": json.dumps(given), "final": final})
 rec = c.post("/api/features/relief/run", files={"file": ("clay.png", open("out/clay_input.png", "rb").read(), "image/png")},
-             data={"params": json.dumps({"out_size": "2k"})}).json()
+             data={"params": json.dumps({"out_size": "2k", **AS_READ})}).json()
 assert rec["meta"]["input_width"] == W and "2048" in rec["meta"]["dimensions"], rec["meta"]
 r = retune(rec["job"], clay_smooth=0.9)
 assert r.status_code == 200 and set(r.json()["artifacts"]) == {"shaded", "relief3d"}, r.text
@@ -99,7 +102,10 @@ for gone in ({"mode": "clay", "clay_model": "v2l"}, {"mode": "clay", "clay_mix":
     assert any(j["job"] == rec["job"] and j["input"] for j in c.get("/api/jobs").json())
 old["meta"]["params"] = {"mode": "clay", "clay_model": "relief", "clay_tiles": "off"}       # our engine, settings of last week
 path.write_text(json.dumps(old))
-assert retune(rec["job"], "1", ft_brightness=50).status_code == 200
+listed = next(j for j in c.get("/api/jobs").json() if j["job"] == rec["job"])["meta"]["params"]
+assert listed["deepen"] == 0 and listed["clean_outline"] is False, "settings that came later are off in an old result"
+r = retune(rec["job"], "1", ft_brightness=50)
+assert r.status_code == 200 and r.json()["meta"]["params"]["deepen"] == 0 and r.json()["meta"]["params"]["clean_outline"] is False
 assert c.post("/api/features/portrait/run").status_code == 404
 print("5 old results ok")
 

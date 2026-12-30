@@ -57,6 +57,10 @@ class ReliefFeature(Feature):
         ParamSpec("clay_detail", "number", 0.5, "Carved detail", 0.0, 1.0, 0.05, control="slider",
                   help="Strength of the small shapes: folds, veins, hair, texture. "
                        "0.5 = as in the picture."),
+        ParamSpec("deepen", "number", 0.3, "Deeper details", 0.0, 1.0, 0.05, control="slider",
+                  help="Makes feathers, scales, hair, folds and petals stand out more, without a deeper relief. "
+                       "Flat fields stay flat. 0 = off, exactly as read from the picture. Lower it if marble veins or "
+                       "stains come out too strong."),
         ParamSpec("clay_smooth", "number", 0.5, "Smoothness", 0.0, 1.0, 0.05, control="slider",
                   help="Removes surface noise (ripples, grain, JPEG specks) while keeping carved "
                        "edges. Raise it if faces look bumpy; lower it for sharper texture."),
@@ -101,6 +105,9 @@ class ReliefFeature(Feature):
                             "desc": "Also cuts the subject out of a busy background."},
                            {"value": "keep", "label": "Keep",
                             "desc": "The whole picture becomes relief, with its border."}]),
+        ParamSpec("clean_outline", "bool", True, "Clean outline", group="advanced", control="switch",
+                  help="Enlarges a small picture first (below 2048 px, up to twice as large) and evens out the edge of "
+                       "the relief, so the outline has no teeth. The size in mm stays the same. Off = as before."),
         ParamSpec("relief_depth_mm", "number", 3.0, "Relief depth", 0.2, 20, 0.1, control="slider",
                   suffix=" mm", help="Physical carve depth of the relief. About 4 to 5 % of the width looks natural: 3 mm for a piece 60 to 80 mm wide, more for bigger ones."),
         ParamSpec("pixel_mm", "number", 0.1, "Pixel size", 0.02, 0.5, 0.01, control="slider",
@@ -119,7 +126,8 @@ class ReliefFeature(Feature):
                   help="Pixel size of the heightmap PNG (long side). The plate keeps the same mm size; "
                        "only the detail per mm changes. Tap an option for details.",
                   choices=[{"value": "original", "label": "Original",
-                            "desc": "Same pixels as the uploaded image. Fastest."},
+                            "desc": "Same pixels as the uploaded image. A small one comes out up to twice as large "
+                                    "when Clean outline is on. Fastest."},
                            {"value": "2k", "label": "2K",
                             "desc": "2048 px long side. Smoother curves and finer tool paths."},
                            {"value": "4k", "label": "4K",

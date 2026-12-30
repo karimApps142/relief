@@ -1,5 +1,6 @@
 """test_relief_photo.py: Photo mode of the relief engine (relief_photo + pipeline mode="photo_relief"). CPU, no models.
 Run: python test_relief_photo.py"""
+import functools
 import json
 import os
 
@@ -93,6 +94,8 @@ class Photo(backends.LiteBackend):
 real = backends.get_backend
 backends.get_backend = lambda name=None: Photo()
 pipeline._RAW_CACHE.clear()
+AS_READ = dict(deepen=0.0, clean_outline=False)      # same pixels as the picture, no bolder details: checked on its own below
+ReliefParams = functools.partial(pipeline.ReliefParams, **AS_READ)
 kw = dict(mode="photo_relief")
 params = ReliefParams(**kw)
 arts = generate_relief("out/photo.png", "out/photo_job", params)

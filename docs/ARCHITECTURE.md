@@ -86,6 +86,8 @@ Local, GPU-backed studio. Core job: photo (or mesh) → 16-bit heightmap PNG + C
   - Heights are float 0..1; `to_heightmap_16bit` clips and gives uint16. `heightmap_to_solid` has a 2.0 mm floor (`base_mm`).
   - `relief3d.webp` (`heightmap_to_packed`): the 16-bit height as R = high byte, G = low byte, B = 0. The browser builds the mesh.
   - **Output size** (`out_size`: original, 2k, 4k → long side 2048/4096): the finished height is enlarged. The STL stays at the input size unless `stl_full` is on; it is never larger than `STL_MAX` = 2048 px (420 MB). `make_solid` adds walls and a floor for 3D printing.
+  - **Clean outline** (`clean_outline`, on): `_open` enlarges a picture below 2048 px first, so the "original" PNG is up to twice the input size. `Picture.scale` keeps the plate's size in mm and the STL's pixel size as without it.
+  - **Settings added later:** `server._LATER_SETTINGS` names their "off" values. Results made before a setting existed are shown and retuned with it off, so they never change by themselves. Add an entry there for every new relief setting that changes the output by default.
   - `pixel_mm` is mm per *input* pixel; `_px_mm` keeps the plate's size in mm at every output size. `meta.input_width` = width of the uploaded picture.
   - `clay_retune(final=False)` writes a small preview, `final=True` all files. Both reuse the cached reading.
 - **Gotchas:**

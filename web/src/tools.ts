@@ -39,10 +39,10 @@ export const TOOLS: Record<string, Tool> = {
     next: ['room_mockup', 'apply_texture', 'upscale'],
     sections: [
       { id: 'size', title: 'Size', keys: ['pixel_mm', 'relief_depth_mm'], open: true },
-      { id: 'shape', title: 'Shape', keys: ['photo_detail', 'clay_detail', 'clay_smooth', 'flat_areas', 'groove', 'clay_curve', 'clay_base', 'low_relief'], open: true, live: true },
+      { id: 'shape', title: 'Shape', keys: ['photo_detail', 'deepen', 'clay_detail', 'clay_smooth', 'flat_areas', 'groove', 'clay_curve', 'clay_base', 'low_relief'], open: true, live: true },
       { id: 'tune', title: 'Fine tune', keys: FINE_TUNE, open: true, live: true },
       { id: 'files', title: 'File options', keys: ['carve_side', 'out_size', 'stl_full', 'make_solid'] },
-      { id: 'reading', title: 'How the picture is read', keys: ['picture_kind', 'background'] },
+      { id: 'reading', title: 'How the picture is read', keys: ['clean_outline', 'picture_kind', 'background'] },
     ],
   },
   mesh_relief: { group: 'Make a relief', name: '3D model to relief', blurb: 'Flattens an STL, OBJ, GLB or PLY into a relief', action: 'Make relief', done: 'Relief ready', start: 'Drop a 3D model here', startText: 'STL, OBJ, GLB or PLY.' },

@@ -9,7 +9,8 @@ picture showed a shadow. polish() repairs that in four steps:
              itself, so a clean one is left as it is
   2 flatten  fields that are meant to be flat become exactly flat, equal fields get one level, and ornaments
              that stand on a field move with it. Whatever is doubtful (a cheek, a petal, a dome) is left alone
-  3 shape    the sliders for the small shapes (details) and for the valleys between shapes (groove)
+  3 shape    the sliders for the small shapes (details), for the valleys between shapes (groove) and for bolder
+             feathers, scales, hair and petals (deepen)
   4 levels   lowest field = base, highest point = 1, height curve
 
 low_relief() squeezes the big forms and keeps the small carving, for coins, plaques and shallow cuts.
@@ -461,6 +462,40 @@ def _grooves(x, on, amount, flat):
     return x - 0.9 * k * (1 - flat) * _resize(valley, x.shape)
 
 
+DEEPEN = ((2.5, 1.5), (8, 1.0), (24, 0.3))      # width of the shapes (blur radius) and how much bolder they get
+FAINT = 0.004           # shapes lower than this stay as they are: skin, faint veins of the stone
+BOLD = 0.10             # a change never gets larger than about this
+BESIDE = 4.0            # strip beside a flat field that is left alone: the wall and its two rims
+
+
+def _deepen(x, on, amount, flat):
+    """Bolder small shapes, each measured against its surroundings: crests rise and the valleys beside them sink.
+    `_details` leaves the edge of a feather or a scale alone, because it is as steep as a wall; this step does not.
+    Flat fields stay flat, and so does the strip beside them: no ditch around an ornament on a plain ground."""
+    if amount < 1e-3:
+        return x
+    h, _, s = _small_copy(x, on)
+    field = _resize(np.asarray(flat, np.float32) / max(float(np.max(flat)), 1e-6), h.shape)
+    number, label, stats, _ = cv2.connectedComponentsWithStats((field > 0.4).astype(np.uint8), connectivity=4)
+    large = stats[:, cv2.CC_STAT_AREA] >= 0.0006 * h.size
+    large[0] = False
+    fields = large[label]
+    away = np.full(h.shape, 1e3, np.float32)                # distance to the nearest flat field
+    if fields.any():
+        nearest, gap = _nearest(fields)                     # up to its true rim, which was found only roughly
+        fields |= (gap <= 10 * s) & (np.abs(h - h.ravel()[nearest]) < 0.008)
+        away = cv2.distanceTransform((~fields).astype(np.uint8), cv2.DIST_L2, 5) / s
+    finer, change = h, np.zeros_like(h)
+    for radius, share in DEEPEN:
+        broader = _blur(h, radius * s)
+        shape = finer - broader
+        finer = broader
+        strength = np.sqrt(_blur(shape * shape, max(radius, 3) * s))
+        shape = BOLD * np.tanh(shape * _ease((strength - FAINT) / FAINT) / BOLD)
+        change += share * shape * _ease((away - BESIDE) / (np.where(shape < 0, 2.5, 1.2) * radius))
+    return x + amount * _resize(change.astype(np.float32), x.shape)
+
+
 def _levels(x, on, s, base, curve):
     """Lowest field -> base, highest point -> 1. curve > 1 lowers the middle heights, < 1 lifts them."""
     inner = np.flatnonzero(cv2.erode(on.astype(np.uint8), _disc(2.5 * s)))[::5]
@@ -480,6 +515,22 @@ def _levels(x, on, s, base, curve):
 
 
 # ---------------------------------------------------------------- public
+def even_rim(H, sil, width=1.5):
+    """The outermost pixels take the height found `width` px further inside. In the network's height map every few
+    pixels of the rim are half ground already, which shows as teeth along the outline. Parts too thin to have an
+    inside keep their heights."""
+    H = np.asarray(H, np.float32)
+    on = sil > 0.5
+    depth = cv2.distanceTransform(on.astype(np.uint8), cv2.DIST_L2, 5)
+    core = depth > width
+    if on.all() or not core.any():
+        return H
+    nearest, away = _nearest(core)
+    inner = _blur(H.ravel()[nearest], 0.75 * width)
+    share = np.clip(width + 1 - depth, 0, 1) * (away <= 2.2 * width)
+    return np.where(sil > 0, H + share * (inner - H), 0).astype(np.float32)
+
+
 def _carried_on(H, on):
     """Heights of the subject carried on beyond its outline, so that the outline is not taken for a wall."""
     if on.all():
@@ -496,7 +547,7 @@ def _on_the_plate(x, nearest, sil):
     return (y / max(float(y.max()), 1e-6)).astype(np.float32)
 
 
-def polish(H, sil, flat=0.7, smoothing=0.5, details=0.5, groove=0.5, base=0.2, curve=1.0):
+def polish(H, sil, flat=0.7, smoothing=0.5, details=0.5, groove=0.5, base=0.2, curve=1.0, deepen=0.0):
     """The whole last touch: raw heights of the network in, height map that is ready to carve out."""
     H = np.asarray(H, np.float32)
     on = sil > 0.5
@@ -509,6 +560,7 @@ def polish(H, sil, flat=0.7, smoothing=0.5, details=0.5, groove=0.5, base=0.2, c
     x, flat_now = _flatten(x, clean, on, flat, ripple)
     x = _details(x, on, details, flat_now)
     x = _grooves(x, on, groove, flat_now)
+    x = _deepen(x, on, deepen, flat_now)
     x = _levels(x, on, s, base, curve)
     return _on_the_plate(x, nearest, sil)
 

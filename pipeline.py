@@ -37,6 +37,8 @@ class ReliefParams:
     clay_detail: float = 0.5        # strength of the small shapes
     clay_smooth: float = 0.5        # surface-noise removal
     clay_curve: float = 1.0         # height curve: >1 deeper valleys, <1 flatter
+    deepen: float = 0.3             # bolder feathers, scales, hair, petals (0 = off, as read)
+    clean_outline: bool = True      # enlarge small pictures first and even out the rim (off = as before 2026-12-30)
     # --- output ---
     out_size: str = "original"     # heightmap size: original | 2k | 4k (long side); keeps the mm size
     carve_side: str = "raised"      # raised | sunk (into the plate) | mould (sunk + mirrored)
@@ -70,7 +72,7 @@ STL_MAX = 2048        # long side of the STL grid at most: 2048 x 2048 is a 420 
 
 
 def _target_size(rgb, params):
-    """(W, H) of the heightmap for this run's out_size; the input size for 'original'."""
+    """(W, H) of the heightmap for this run's out_size; the size of the (enlarged) picture for 'original'."""
     H, W = rgb.shape[:2]
     L = OUT_SIZES.get(str(params.out_size).lower(), 0)
     if not L or L == max(W, H):
@@ -93,7 +95,7 @@ def _generate_relief(image_path, out_dir, params, be):
     import relief_picture
     import relief_progress
     out = Path(out_dir); out.mkdir(parents=True, exist_ok=True)
-    pic = relief_picture.open_picture(image_path)
+    pic = _open(image_path, params)
     relief_progress.phase(0)
     inputs = _clay_inputs(image_path, pic, params, be)
     relief_progress.phase(1)
@@ -102,13 +104,20 @@ def _generate_relief(image_path, out_dir, params, be):
         params.notes += relief_photo.advice(pic)
     else:
         params.notes += relief_picture.advice(pic, inputs["sil"], inputs["info"])
-    return _export_relief(height, out, params, px_mm=_px_mm(pic.rgb, height, params))
+    return _export_relief(height, out, params, px_mm=_px_mm(pic, height, params))
 
 
-def _px_mm(rgb, height, params):
+def _open(image_path, params):
+    """The picture of this run; a small one larger when Clean outline is on."""
+    import relief_picture
+    pic = relief_picture.open_picture(image_path)
+    return relief_picture.enlarge(pic) if params.clean_outline else pic
+
+
+def _px_mm(pic, height, params):
     """mm per heightmap pixel: pixel_mm is per INPUT pixel, so the plate keeps its
     real-world size whatever the output resolution."""
-    return float(params.pixel_mm) * rgb.shape[1] / max(1, height.shape[1])
+    return float(params.pixel_mm) * pic.rgb.shape[1] / pic.scale / max(1, height.shape[1])
 
 
 def _export_relief(height, out, params, px_mm=None):
@@ -175,6 +184,7 @@ def _clay_inputs(image_path, pic, params, be):
     import relief_progress
     photo = params.mode == "photo_relief"
     used = ("photo_relief", params.background) if photo else ("clay", params.picture_kind, params.background)
+    used += (bool(params.clean_outline),)
     try:
         ckey = (str(image_path), os.path.getmtime(image_path), *used)
     except OSError:
@@ -207,15 +217,19 @@ def _clay_finish(pic, inputs, params, live=False):
     raw, sil = inputs["raw"], inputs["sil"]
     if "fine" in inputs:
         raw = relief_photo.with_detail(raw, inputs["fine"], sil, params.photo_detail)
+    rim = (RIM_PHOTO if "fine" in inputs else RIM_CLAY) if params.clean_outline else 0.0
     if live:                                         # polishing the small copy is what makes it quick
+        rim = rim and max(RIM_CLAY, rim * size[0] / raw.shape[1])
         raw, sil = _resize(raw, size, cv2.INTER_LINEAR), _resize(sil, size, cv2.INTER_LINEAR)
     base = 0.0 if inputs["info"].get("full_bleed") else float(params.clay_base)    # no plate shows: no base needed
     return relief_picture.finish(
         raw, sil, size, flat=float(params.flat_areas), smoothing=float(params.clay_smooth),
         details=float(params.clay_detail), groove=float(params.groove), base=base,
-        curve=float(params.clay_curve), low_relief=float(params.low_relief), tune=tune)
+        curve=float(params.clay_curve), low_relief=float(params.low_relief), tune=tune,
+        deepen=float(params.deepen), clean_rim=rim)
 
 
+RIM_CLAY, RIM_PHOTO = 1.5, 3.0       # px of the raw heights: how far in the teeth of the outline reach
 LIVE_MAX = 800   # live retune preview size (long side, px)
 RELIEF3D_LIVE, RELIEF3D_FINAL = 640, 2048   # longest side of the 3D view's height picture
 
@@ -231,10 +245,10 @@ def clay_retune(image_path, out_dir, params, backend="auto", final=False):
     be = get_backend(backend)
     _check_engine(params, be)
     out = Path(out_dir)
-    pic = relief_picture.open_picture(image_path)
+    pic = _open(image_path, params)
     height, _ = _clay_finish(pic, _clay_inputs(image_path, pic, params, be), params, live=not final)
     if final:
-        return _export_relief(height, out, params, px_mm=_px_mm(pic.rgb, height, params))
+        return _export_relief(height, out, params, px_mm=_px_mm(pic, height, params))
     height = relief_export.side(height, params.carve_side)
     shaded = out / "relief_shaded.png"
     cv2.imwrite(str(shaded), cv2.cvtColor(relief_clay.shade(height), cv2.COLOR_RGB2BGR))

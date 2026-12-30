@@ -29,10 +29,12 @@ Heights are float32 0..1 everywhere: 0 is the plate, 1 the highest point. `sil` 
 |---|---|---|
 | `flat_areas` 0.7 | Flat areas | `polish(flat=)`: fields that are meant to be flat become exactly flat, equal fields share one level |
 | `clay_detail` 0.5 | Carved detail | `polish(details=)`; 0.5 = as read from the picture |
+| `deepen` 0.3 | Deeper details | `polish(deepen=)`: bolder feathers, scales, hair, petals; flat fields and the strip beside them stay. 0 = off |
 | `clay_smooth` 0.5 | Smoothness | `polish(smoothing=)` |
 | `groove` 0.5 | Groove depth | `polish(groove=)`; 0.5 = as read |
 | `clay_curve` 1.0 | Height curve | `polish(curve=)` |
 | `clay_base` 0.2 | Base height | `polish(base=)`; 0 when the picture fills its frame (no plate shows) |
+| `clean_outline` on | Clean outline (advanced) | `relief_picture.enlarge` (long side below 2048 px: up to 2×, at most 3072 px) before reading, and `relief_polish.even_rim` after it (strip of `RIM_CLAY` or `RIM_PHOTO` px): no teeth along the outline. Off = read at the file's size |
 | `low_relief` 0 | Low relief | `low_relief(amount)`: flattens the big forms, keeps the fine carving |
 | `picture_kind` auto | Picture type | hint for the network: how much of the grey is height (`KIND_HINT`) |
 | `background` auto | Background | `outline`: auto, remove (with the AI mask) or keep |

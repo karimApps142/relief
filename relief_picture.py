@@ -24,6 +24,8 @@ import relief_polish
 # how much of the grey is height, for relief_net.predict; -1 = the network judges it itself
 KIND_HINT = {"auto": -1.0, "clay": 0.2, "height": 1.0}
 SMALL_PICTURE = 900             # long side in px; below this the relief lacks fine detail
+ENLARGE_BELOW = 2048            # long side in px; a smaller picture is enlarged first (Clean outline) ...
+ENLARGE_TO, ENLARGE_MOST = 3072, 2.0        # ... to this long side, but at most twice
 
 
 @dataclass
@@ -31,6 +33,7 @@ class Picture:
     rgb: np.ndarray             # uint8 HxWx3, transparent parts black
     grey: np.ndarray            # float32 HxW 0..1 in the file's own bit depth
     alpha: np.ndarray = None    # float32 HxW 0..1, None when the file has no transparency
+    scale: float = 1.0          # size now / size of the file, see enlarge
 
 
 class PictureError(ValueError):
@@ -71,6 +74,18 @@ def open_picture(path):
             return Picture(rgb, relief_clay.brightness(rgb), alpha)
     rgb = np.asarray(im.convert("RGB"))
     return Picture(rgb, relief_clay.brightness(rgb))
+
+
+def enlarge(pic):
+    """A small picture larger, so that its outline and its relief come out without pixel steps. Adds no detail."""
+    H, W = pic.grey.shape
+    if max(H, W) >= ENLARGE_BELOW:
+        return pic
+    k = min(ENLARGE_MOST, ENLARGE_TO / max(H, W))
+    size = round(W * k), round(H * k)
+    larger = lambda a: None if a is None else cv2.resize(a, size, interpolation=cv2.INTER_LANCZOS4)
+    unit = lambda a: None if a is None else np.clip(a, 0, 1)
+    return Picture(larger(pic.rgb), unit(larger(pic.grey)), unit(larger(pic.alpha)), scale=size[0] / W)
 
 
 # ---------------------------------------------------------------- outline
@@ -126,11 +141,13 @@ def raw_height(pic, sil, predict, kind="auto"):
 
 
 def finish(raw, sil, size, flat=0.7, smoothing=0.5, details=0.5, groove=0.5, base=0.2, curve=1.0,
-           low_relief=0.0, tune=None):
-    """Raw heights -> (finished height map, coverage) at size (width, height). tune: relief_clay.fine_tune values."""
-    h = relief_polish.low_relief(raw, sil, low_relief) if low_relief > 0 else raw
+           low_relief=0.0, tune=None, deepen=0.0, clean_rim=0.0):
+    """Raw heights -> (finished height map, coverage) at size (width, height). tune: relief_clay.fine_tune values.
+    clean_rim: width in px of the strip along the outline that is evened out, 0 = none."""
+    h = relief_polish.even_rim(raw, sil, clean_rim) if clean_rim > 0 else raw
+    h = relief_polish.low_relief(h, sil, low_relief) if low_relief > 0 else h
     h = relief_polish.polish(h, sil, flat=flat, smoothing=smoothing, details=details, groove=groove,
-                             base=base, curve=curve)
+                             base=base, curve=curve, deepen=deepen)
     if size[0] > h.shape[1]:
         h, sil = relief_outline.upsample(h, sil, size)
     else:
@@ -155,14 +172,20 @@ def _looks_like_a_photo(rgb, sil):
     return float(tint.std(0).mean()) > 0.12
 
 
+def small_size(pic):
+    """'600 × 800' when the picture file is too small for fine detail, else ''."""
+    H, W = (round(n / pic.scale) for n in pic.grey.shape)
+    return f"{W} × {H}" if max(H, W) < SMALL_PICTURE else ""
+
+
 def advice(pic, sil, info):
     """Plain sentences for the result card; an empty list when all is well."""
     notes = []
     if _looks_like_a_photo(pic.rgb, sil):
         notes.append("This looks like a colour photo. First turn it into a grey clay picture with one of the "
                      "picture prompts, or use Photo mode.")
-    if max(pic.grey.shape) < SMALL_PICTURE:
-        notes.append(f"The picture is small ({pic.grey.shape[1]} × {pic.grey.shape[0]}). About 1500 px or more "
+    if small := small_size(pic):
+        notes.append(f"The picture is small ({small}). About 1500 px or more "
                      "gives finer detail.")
     if info.get("maybe_frame"):
         notes.append("The even border was taken as background. If it is a frame that belongs to the design, set "

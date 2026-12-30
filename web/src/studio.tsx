@@ -18,7 +18,7 @@ const fromHash = () => decodeURIComponent(window.location.hash.slice(1))
 const free = (u?: Upload | null) => { if (u?.file && u.url) URL.revokeObjectURL(u.url) }
 
 // Settings that change a finished relief in place, and the ones that only change its files.
-export const LIVE = ['clay_detail', 'clay_smooth', 'clay_curve',
+export const LIVE = ['clay_detail', 'deepen', 'clay_smooth', 'clay_curve',
   'flat_areas', 'groove', 'clay_base', 'low_relief', 'photo_detail',
   'ft_brightness', 'ft_contrast', 'ft_intensity', 'ft_highlights', 'ft_shadows', 'ft_midtones', 'carve_side']
 export const LIVE_FILES = [...LIVE, 'relief_depth_mm', 'pixel_mm', 'out_size', 'stl_full', 'make_solid']

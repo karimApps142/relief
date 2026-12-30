@@ -99,6 +99,7 @@ def with_detail(raw, fine, sil, amount):
 
 def advice(pic):
     """Plain sentences for the result card."""
-    if max(pic.grey.shape) >= relief_picture.SMALL_PICTURE:
+    small = relief_picture.small_size(pic)
+    if not small:
         return []
-    return [f"The photo is small ({pic.grey.shape[1]} × {pic.grey.shape[0]}). About 1500 px or more gives finer detail."]
+    return [f"The photo is small ({small}). About 1500 px or more gives finer detail."]
