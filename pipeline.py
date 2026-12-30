@@ -22,7 +22,7 @@ _RAW_CACHE = {}
 
 @dataclass
 class ReliefParams:
-    relief_depth_mm: float = 8.0     # physical Z height of the carve (mm)
+    relief_depth_mm: float = 3.0     # physical Z height of the carve (mm)
     pixel_mm: float = 0.1            # mm per pixel (plate size / XY resolution)
     make_solid: bool = False        # watertight solid (3D print) vs open surface (CNC)
     backend: str = None             # "lite" | "full" | "auto" | None (env default)

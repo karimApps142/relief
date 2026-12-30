@@ -101,8 +101,8 @@ class ReliefFeature(Feature):
                             "desc": "Also cuts the subject out of a busy background."},
                            {"value": "keep", "label": "Keep",
                             "desc": "The whole picture becomes relief, with its border."}]),
-        ParamSpec("relief_depth_mm", "number", 8.0, "Relief depth", 0.2, 20, 0.1, control="slider",
-                  suffix=" mm", help="Physical carve depth of the relief."),
+        ParamSpec("relief_depth_mm", "number", 3.0, "Relief depth", 0.2, 20, 0.1, control="slider",
+                  suffix=" mm", help="Physical carve depth of the relief. About 4 to 5 % of the width looks natural: 3 mm for a piece 60 to 80 mm wide, more for bigger ones."),
         ParamSpec("pixel_mm", "number", 0.1, "Pixel size", 0.02, 0.5, 0.01, control="slider",
                   suffix=" mm/px", help="Real-world size of one pixel of the uploaded image → sets "
                                         "the plate size. Output size does not change it."),
